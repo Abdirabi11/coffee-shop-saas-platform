@@ -6,6 +6,7 @@ import { validateZod } from "../../middlewares/validateZod.ts";
 import {
     changePasswordSchema,
     loginWithPasswordSchema,
+    refreshTokenSchema,
     requestLoginOtpSchema,
     requestSignupOtpSchema,
     verify2FASchema,
@@ -29,7 +30,7 @@ router.post("/auth/login/verify", otpRateLimit, validateZod(verifyLoginOtpSchema
 // Login (Password — Admin/SuperAdmin only)
 router.post("/auth/login/password", loginRateLimit, validateZod(loginWithPasswordSchema), AuthController.loginWithPassword);
 
-router.post("/auth/logout", AuthController.logout);
+router.post("/auth/logout", validateZod(refreshTokenSchema), AuthController.logout);
 router.post("/auth/logout/all", authenticate, AuthController.logoutAll);
 
 router.get( "/auth/me", authenticate, AuthController.me);
@@ -38,7 +39,7 @@ router.get( "/auth/email/verify", AuthController.verifyEmail);
 router.post("/auth/email/send-verification", authenticate, AuthController.sendEmailVerification);
 router.post("/auth/email/resend", authenticate, AuthController.resendEmailVerification); 
 
-router.post("/auth/token/rotate", tokenRotateRateLimit, AuthController.rotateToken);
+router.post("/auth/token/rotate", tokenRotateRateLimit, validateZod(refreshTokenSchema), AuthController.rotateToken);
 
 router.get( "/auth/sessions", authenticate, AuthController.listSessions);
 router.post("/auth/sessions/:uuid/revoke", authenticate, AuthController.revokeSession);

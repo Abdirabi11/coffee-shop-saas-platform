@@ -104,7 +104,7 @@ export class AuthService {
     if (user.otpAttempts >= 5) {
       await FraudService.recordLoginBruteForce({
         userUuid: user.uuid,
-        tenantUuid: "SYSTEM",
+        tenantUuid: null,
         ipAddress: input.req.ip || "unknown",
         attemptUuid: "signup",
       });
@@ -258,7 +258,7 @@ export class AuthService {
         if (targetUser) {
           await FraudService.recordLoginBruteForce({
             userUuid: targetUser.uuid,
-            tenantUuid: "SYSTEM",
+            tenantUuid: null,
             ipAddress: input.req.ip || "unknown",
             attemptUuid: attempt.uuid,
           });

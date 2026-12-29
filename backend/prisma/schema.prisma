@@ -1610,6 +1610,7 @@ model RefreshToken {
   deviceFingerprint String
   deviceId          String?
   userAgent         String?
+  clientType        String  @default("web") // "web" or "native"; decides the lifetime
 
   // Lifecycle
   status     TokenStatus @default(ACTIVE)
@@ -1871,7 +1872,7 @@ model Admin2FA {
 
 model FraudEvent {
   uuid       String @id @default(uuid())
-  tenantUuid String
+  tenantUuid String? // null: account-level, no tenant involved
 
   userUuid    String
   storeUuid   String?
@@ -1901,7 +1902,8 @@ model FraudEvent {
   reviewedAt  DateTime?
   resolution  String?
 
-  tenant Tenant @relation(fields: [tenantUuid], references: [uuid])
+  // Restrict, as before it was nullable: the default would become SetNull
+  tenant Tenant? @relation(fields: [tenantUuid], references: [uuid], onDelete: Restrict)
   user   User   @relation(fields: [userUuid], references: [uuid]) // ✅ Fixed relation
   store  Store? @relation(fields: [storeUuid], references: [uuid])
 

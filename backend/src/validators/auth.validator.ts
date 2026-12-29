@@ -59,5 +59,5 @@ export const resetPasswordSchema = z.object({
 });
 
 export const refreshTokenSchema = z.object({
-    refreshToken: z.string().optional(), // Optional because it can come from cookie
+    refreshToken: z.string().min(1).max(4096).optional(), // Optional because it can come from cookie
 });

@@ -193,10 +193,11 @@ async function main() {
 
     // Stands in for a money endpoint; `mode` picks how it answers
     let runs = 0;
+    let finishSlow = () => {};
     const money = async (req: Request, res: any) => {
         runs++;
         const { mode } = req.body;
-        if (mode === "slow") await new Promise((resolve) => setTimeout(resolve, 300));
+        if (mode === "slow") await new Promise<void>((resolve) => { finishSlow = resolve; });
         if (mode === "throw") throw new AppError(409, "ALREADY_PAID", "Already paid");
         if (mode === "text") return res.send("done");
         const status = { fail: 500, limited: 429, refuse: 400 }[mode as string] ?? 201;
@@ -263,7 +264,13 @@ async function main() {
         check("  ...none of these ran", runs, 0);
 
         const k2 = key();
-        const parallel = await Promise.all(Array.from({ length: 5 }, () => pay(k2, { mode: "slow" })));
+        // The one that runs finishes only after the other four were answered
+        let answered = 0;
+        const parallel = await Promise.all(Array.from({ length: 5 }, async () => {
+            const res = await pay(k2, { mode: "slow" });
+            if (++answered === 4) finishSlow();
+            return res;
+        }));
         check("five at once", parallel.map(outcome).sort().join(), "201 undefined,409 IDEMPOTENCY_IN_PROGRESS,409 IDEMPOTENCY_IN_PROGRESS,409 IDEMPOTENCY_IN_PROGRESS,409 IDEMPOTENCY_IN_PROGRESS");
         check("  ...ran once", runs, 1);
         check("  ...replayed afterwards", `${(await pay(k2, { mode: "slow" })).status} ${runs}`, "201 1");

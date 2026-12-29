@@ -84,7 +84,9 @@ export class FraudReviewController {
     // POST /api/v1/security/fraud/:uuid/review
     static async reviewEvent(req: Request, res: Response) {
         try {
-            const staff = (req as any).user;
+            const staff = req.user!;
+            // Verified tenant (requireTenantContext), not the login tenant on the token
+            const tenantUuid = req.tenant!.uuid;
             const { uuid } = req.params;
             const { status, resolution, actionTaken } = req.body;
         
@@ -95,8 +97,8 @@ export class FraudReviewController {
                 });
             }
     
-            const event = await prisma.fraudEvent.update({
-                where: { uuid },
+            const [event] = await prisma.fraudEvent.updateManyAndReturn({
+                where: { uuid, tenantUuid },
                 data: {
                     status,
                     resolution,
@@ -105,6 +107,11 @@ export class FraudReviewController {
                     reviewedAt: new Date(),
                 },
             });
+
+            // Another tenant's event looks like a missing one
+            if (!event) {
+                return res.status(404).json({ success: false, error: "NOT_FOUND" });
+            }
         
             logWithContext("info", "[Security] Fraud event reviewed", {
                 fraudUuid: uuid,
