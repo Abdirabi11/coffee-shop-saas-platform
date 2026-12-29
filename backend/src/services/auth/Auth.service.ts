@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import prisma from "../../config/prisma.ts"
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
 import { MetricsService } from "../../infrastructure/observability/MetricsService.ts";
@@ -9,7 +10,11 @@ import { TokenService } from "./Token.service.ts";
 import { DeviceTrustService } from "../security/DeviceTrust.service.ts";
 import { TwoFactorService } from "./TwoFactor.service.ts";
 import { redis } from "../../lib/redis.ts";
+import { hitRateLimitWindow } from "../../lib/rateLimitWindow.ts";
 import { SessionRiskService } from "../security/SessionRisk.service.ts";
+
+const TEMP_TOKEN_TTL_SECONDS = 300;
+const MAX_2FA_ATTEMPTS = 5;
 
 export class AuthService {
  
@@ -136,6 +141,7 @@ export class AuthService {
         lastLoginAt: new Date(),
         lastLoginIp: input.req.ip,
       },
+      select: { uuid: true, phoneNumber: true, email: true, name: true, globalRole: true },
     });
  
     // Issue tokens
@@ -150,8 +156,7 @@ export class AuthService {
       userUuid: verifiedUser.uuid,
       deviceFingerprint:
         (input.req.headers["x-fingerprint"] as string) ||
-        (input.req.headers["x-device-fingerprint"] as string) ||
-        "unknown",
+        (input.req.headers["x-device-fingerprint"] as string),
       deviceId: (input.req.headers["x-device-id"] as string) || "unknown",
       ipAddress: input.req.ip || "unknown",
       req: input.req,
@@ -161,7 +166,13 @@ export class AuthService {
     MetricsService.increment("auth.signup.success", 1);
  
     return {
-      user: verifiedUser,
+      user: {
+        uuid: verifiedUser.uuid,
+        phoneNumber: verifiedUser.phoneNumber,
+        email: verifiedUser.email,
+        name: verifiedUser.name,
+        role: verifiedUser.globalRole,
+      },
       accessToken: tokens.accessToken,
       refreshToken: tokens.refreshToken,
     };
@@ -180,19 +191,6 @@ export class AuthService {
     if (!user || !user.isVerified) throw new Error("USER_NOT_FOUND");
     if (user.isBanned || user.isGloballyBanned) throw new Error("ACCOUNT_BANNED");
     if (user.lockedUntil && user.lockedUntil > new Date()) throw new Error("ACCOUNT_LOCKED");
- 
-    // Trusted device → skip OTP
-    const isTrusted = await DeviceTrustService.isTrustedDevice(
-      user.uuid,
-      input.deviceFingerprint
-    );
-    if (isTrusted) {
-      return {
-        skipOtp: true,
-        userUuid: user.uuid,
-        message: "Trusted device — OTP not required",
-      };
-    }
  
     // Rate limit per IP (10 attempts / 15 min)
     const recentAttempts = await prisma.loginAttempt.count({
@@ -225,68 +223,63 @@ export class AuthService {
     logWithContext("info", "[Auth] Login OTP sent", { attemptUuid: attempt.uuid });
     MetricsService.increment("auth.login_otp.sent", 1);
  
-    return { skipOtp: false, attemptUuid: attempt.uuid, message: "OTP sent" };
+    return { attemptUuid: attempt.uuid, message: "OTP sent" };
   }
  
+  // The OTP is the only way in: a device fingerprint is whatever the client
+  // sends, so it never replaces the code
   static async verifyLoginOtp(input: {
     attemptUuid?: string;
     code?: string;
-    userUuid?: string;
-    trustedDevice?: boolean;
     req: any;
   }) {
-    let user: any;
+    if (!input.attemptUuid || !input.code) throw new Error("ATTEMPT_AND_CODE_REQUIRED");
  
-    if (input.trustedDevice && input.userUuid) {
-      user = await prisma.user.findUnique({ where: { uuid: input.userUuid } });
-      if (!user) throw new Error("USER_NOT_FOUND");
-    } else {
-      // ── STANDARD OTP PATH ───────────────────────────────────────────
-      if (!input.attemptUuid || !input.code) throw new Error("ATTEMPT_AND_CODE_REQUIRED");
+    const attempt = await prisma.loginAttempt.findUnique({
+      where: { uuid: input.attemptUuid },
+    });
  
-      const attempt = await prisma.loginAttempt.findUnique({
-        where: { uuid: input.attemptUuid },
+    if (!attempt || attempt.used) throw new Error("INVALID_ATTEMPT");
+    if (attempt.attempts >= 5) throw new Error("TOO_MANY_ATTEMPTS");
+    if (attempt.expiresAt < new Date()) throw new Error("OTP_EXPIRED");
+ 
+    const valid = await compareOtp(input.code, attempt.otpCode);
+    if (!valid) {
+      const updated = await prisma.loginAttempt.update({
+        where: { uuid: attempt.uuid },
+        data: { attempts: { increment: 1 } },
       });
  
-      if (!attempt || attempt.used) throw new Error("INVALID_ATTEMPT");
-      if (attempt.attempts >= 5) throw new Error("TOO_MANY_ATTEMPTS");
-      if (attempt.expiresAt < new Date()) throw new Error("OTP_EXPIRED");
- 
-      const valid = await compareOtp(input.code, attempt.otpCode);
-      if (!valid) {
-        const updated = await prisma.loginAttempt.update({
-          where: { uuid: input.attemptUuid },
-          data: { attempts: { increment: 1 } },
+      if (updated.attempts >= 5) {
+        const targetUser = await prisma.user.findUnique({
+          where: { phoneNumber: attempt.phoneNumber },
         });
- 
-        if (updated.attempts >= 5) {
-          const targetUser = await prisma.user.findUnique({
-            where: { phoneNumber: attempt.phoneNumber },
+        if (targetUser) {
+          await FraudService.recordLoginBruteForce({
+            userUuid: targetUser.uuid,
+            tenantUuid: "SYSTEM",
+            ipAddress: input.req.ip || "unknown",
+            attemptUuid: attempt.uuid,
           });
-          if (targetUser) {
-            await FraudService.recordLoginBruteForce({
-              userUuid: targetUser.uuid,
-              tenantUuid: "SYSTEM",
-              ipAddress: input.req.ip || "unknown",
-              attemptUuid: attempt.uuid,
-            });
-          }
         }
-        throw new Error("INVALID_OTP");
       }
- 
-      await prisma.loginAttempt.update({
-        where: { uuid: input.attemptUuid },
-        data: { used: true, usedAt: new Date(), success: true },
-      });
- 
-      user = await prisma.user.findUnique({
-        where: { phoneNumber: attempt.phoneNumber },
-      });
+      throw new Error("INVALID_OTP");
     }
+ 
+    // Conditional update: of two requests with the same code, one claims it
+    const claimed = await prisma.loginAttempt.updateMany({
+      where: { uuid: attempt.uuid, used: false },
+      data: { used: true, usedAt: new Date(), success: true },
+    });
+    if (claimed.count === 0) throw new Error("INVALID_ATTEMPT");
+ 
+    const user = await prisma.user.findUnique({
+      where: { phoneNumber: attempt.phoneNumber },
+    });
  
     if (!user) throw new Error("USER_NOT_FOUND");
     if (user.isBanned || user.isGloballyBanned) throw new Error("ACCOUNT_BANNED");
+    if (user.lockedUntil && user.lockedUntil > new Date()) throw new Error("ACCOUNT_LOCKED");
  
     const requires2FA = await TwoFactorService.isRequired(user.uuid);
     if (requires2FA) {
@@ -362,19 +355,37 @@ export class AuthService {
     const pending = await this.validateTempToken(input.tempToken, "2FA_PENDING");
     if (!pending) throw new Error("INVALID_TEMP_TOKEN");
  
-    await TwoFactorService.verifyToken({
-      userUuid: pending.userUuid,
-      token: input.code,
-      isBackupCode: input.isBackupCode,
-    });
+    // Counted before the check, so parallel guesses can't get past the limit.
+    // Per temp token, not per IP: an attacker can change address.
+    const tempTokenKey = `auth:temp:${input.tempToken}`;
+    const { count: attempt } = await hitRateLimitWindow(
+      `auth:temp:attempts:${input.tempToken}`,
+      TEMP_TOKEN_TTL_SECONDS * 1000
+    );
+    if (attempt > MAX_2FA_ATTEMPTS) {
+      await redis.del(tempTokenKey);
+      throw new Error("INVALID_TEMP_TOKEN");
+    }
+ 
+    try {
+      await TwoFactorService.verifyToken({
+        userUuid: pending.userUuid,
+        token: input.code,
+        isBackupCode: input.isBackupCode,
+      });
+    } catch (error) {
+      if (attempt >= MAX_2FA_ATTEMPTS) await redis.del(tempTokenKey);
+      throw error;
+    }
  
     const user = await prisma.user.findUnique({
       where: { uuid: pending.userUuid },
     });
     if (!user) throw new Error("USER_NOT_FOUND");
  
-    // Clean up temp token immediately
-    await redis.del(`auth:temp:${input.tempToken}`);
+    // DEL reports how many keys it removed: of two requests with the right
+    // code, only one gets to complete the login
+    if ((await redis.del(tempTokenKey)) !== 1) throw new Error("INVALID_TEMP_TOKEN");
  
     return this.completeLogin(user, input.req);
   }
@@ -444,9 +455,9 @@ export class AuthService {
   }
  
   private static async createTempToken(userUuid: string, purpose: string): Promise<string> {
-    const token = `temp_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+    const token = crypto.randomBytes(32).toString("hex");
     // Upstash: redis.set with { ex: seconds }
-    await redis.set(`auth:temp:${token}`, JSON.stringify({ userUuid, purpose }), { ex: 300 });
+    await redis.set(`auth:temp:${token}`, JSON.stringify({ userUuid, purpose }), { ex: TEMP_TOKEN_TTL_SECONDS });
     return token;
   }
  

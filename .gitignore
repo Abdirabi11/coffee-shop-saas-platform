@@ -17,3 +17,7 @@ node_modules
 
 # Database dumps/backups (staging or production data)
 *.dump
+.claude/
+/CLAUDE.md
+/docs/
+/backend/docs/

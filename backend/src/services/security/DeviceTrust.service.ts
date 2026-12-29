@@ -1,6 +1,17 @@
+import type { Request } from "express";
 import prisma from "../../config/prisma.ts"
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
 import { MetricsService } from "../../infrastructure/observability/MetricsService.ts";
+
+// Stored when a client sends no device headers; it identifies nothing
+const UNKNOWN = "unknown";
+const isKnown = (value?: string | null): value is string => !!value && value !== UNKNOWN;
+
+// Prisma ignores an undefined filter, so a missing identity would match
+// every user's rows
+function assertIdentity(value: string) {
+  if (!value) throw new Error("IDENTITY_REQUIRED");
+}
 
 //Check if device is trusted
 export class DeviceTrustService {
@@ -37,14 +48,18 @@ export class DeviceTrustService {
     }
   }
 
-  //Trust a device
+  //Trust a device. Nothing to remember without a fingerprint: every client
+  //that sends none would share one row
   static async trustDevice(input: {
     userUuid: string;
-    deviceFingerprint: string;
+    deviceFingerprint?: string;
     deviceId: string;
     ipAddress: string;
     req: Request;
   }) {
+    const { deviceFingerprint } = input;
+    if (!isKnown(deviceFingerprint)) return null;
+
     try {
       // Extract device info
       const userAgent = input.req.headers["user-agent"] || "";
@@ -58,7 +73,7 @@ export class DeviceTrustService {
         where: {
           userUuid_deviceFingerprint: {
             userUuid: input.userUuid,
-            deviceFingerprint: input.deviceFingerprint,
+            deviceFingerprint,
           },
         },
       });
@@ -72,6 +87,9 @@ export class DeviceTrustService {
             loginCount: { increment: 1 },
             trusted: true,
             trustedAt: existing.trusted ? existing.trustedAt : new Date(),
+            // Signed in again after a revoke: list it again, so it can be
+            // revoked again
+            isActive: true,
           },
         });
 
@@ -82,7 +100,7 @@ export class DeviceTrustService {
       const device = await prisma.trustedDevice.create({
         data: {
           userUuid: input.userUuid,
-          deviceFingerprint: input.deviceFingerprint,
+          deviceFingerprint,
           deviceId: input.deviceId,
           deviceName,
           deviceType,
@@ -114,64 +132,91 @@ export class DeviceTrustService {
     }
   }
 
+  // Marks the device revoked and ends its sessions and refresh tokens. Access
+  // tokens carry no device, so one already issued works until it expires (15m).
+  //
+  // sessionsMatched is false for a device stored without any identifier
+  // ("unknown" for both): its sessions can't be told from other devices', so
+  // only the device row is revoked.
   static async revokeDeviceTrust(input: {
     userUuid: string;
     deviceUuid: string;
     revokedBy: string;
-  }) {
-    try {
-      await prisma.trustedDevice.update({
-        where: {
-          uuid: input.deviceUuid,
-          userUuid: input.userUuid,
-        },
-        data: {
-          trusted: false,
-          trustRevokedAt: new Date(),
-          trustRevokedBy: input.revokedBy,
-          isActive: false,
-        },
+  }): Promise<{ sessionsMatched: boolean; sessionsRevoked: number }> {
+    assertIdentity(input.userUuid);
+    assertIdentity(input.deviceUuid);
+
+    const result = await prisma.$transaction(async (tx) => {
+      const device = await tx.trustedDevice.findFirst({
+        where: { uuid: input.deviceUuid, userUuid: input.userUuid },
+        select: { uuid: true, deviceFingerprint: true, deviceId: true },
+      });
+      if (!device) throw new Error("DEVICE_NOT_FOUND");
+
+      const now = new Date();
+      await tx.trustedDevice.update({
+        where: { uuid: device.uuid },
+        data: { trusted: false, trustRevokedAt: now, trustRevokedBy: input.revokedBy, isActive: false },
       });
 
-      // Revoke all sessions from this device
-      await prisma.session.updateMany({
-        where: {
-          userUuid: input.userUuid,
-          deviceFingerprint: (
-            await prisma.trustedDevice.findUnique({
-              where: { uuid: input.deviceUuid },
-              select: { deviceFingerprint: true },
-            })
-          )?.deviceFingerprint,
-          status: "ACTIVE",
-        },
+      // Match on whichever identifiers the device really has
+      const sameDevice = {
+        ...(isKnown(device.deviceFingerprint) && { deviceFingerprint: device.deviceFingerprint }),
+        ...(isKnown(device.deviceId) && { deviceId: device.deviceId }),
+      };
+      if (Object.keys(sameDevice).length === 0) return { sessionsMatched: false, sessionsRevoked: 0 };
+
+      const active = { userUuid: input.userUuid, status: "ACTIVE" as const };
+      const sessions = await tx.session.findMany({
+        where: { ...active, ...sameDevice },
+        select: { uuid: true, refreshTokenUuid: true },
+      });
+      const tokens = await tx.refreshToken.findMany({
+        where: { ...active, ...sameDevice },
+        select: { uuid: true },
+      });
+
+      // A session and its refresh token can record different identifiers (a
+      // rotation without device headers), so follow the link both ways
+      const tokenUuids = [...new Set([...tokens.map((t) => t.uuid), ...sessions.map((s) => s.refreshTokenUuid)])];
+      await tx.refreshToken.updateMany({
+        where: { ...active, uuid: { in: tokenUuids } },
         data: {
           status: "REVOKED",
           revoked: true,
-          revokedAt: new Date(),
+          revokedAt: now,
+          revokedBy: input.revokedBy,
+          revokedReason: "SESSION_REVOKED",
+        },
+      });
+      const { count: sessionsRevoked } = await tx.session.updateMany({
+        where: { ...active, refreshTokenUuid: { in: tokenUuids } },
+        data: {
+          status: "REVOKED",
+          revoked: true,
+          revokedAt: now,
           revokedBy: input.revokedBy,
           revokedReason: "Device trust revoked",
         },
       });
 
-      logWithContext("info", "[DeviceTrust] Device trust revoked", {
-        userUuid: input.userUuid,
-        deviceUuid: input.deviceUuid,
-      });
+      return { sessionsMatched: true, sessionsRevoked };
+    });
 
-      MetricsService.increment("device.trust_revoked", 1);
+    logWithContext("info", "[DeviceTrust] Device trust revoked", {
+      userUuid: input.userUuid,
+      deviceUuid: input.deviceUuid,
+      ...result,
+    });
+    MetricsService.increment("device.trust_revoked", 1);
 
-    } catch (error: any) {
-      logWithContext("error", "[DeviceTrust] Failed to revoke device trust", {
-        error: error.message,
-      });
-
-      throw error;
-    }
+    return result;
   }
 
   //List user's trusted devices
   static async listTrustedDevices(userUuid: string) {
+    assertIdentity(userUuid);
+
     return prisma.trustedDevice.findMany({
       where: {
         userUuid,
@@ -186,6 +231,8 @@ export class DeviceTrustService {
     userUuid: string;
     deviceFingerprint: string;
   }) {
+    assertIdentity(input.userUuid);
+
     const device = await prisma.trustedDevice.findUnique({
       where: {
         userUuid_deviceFingerprint: {

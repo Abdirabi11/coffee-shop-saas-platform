@@ -28,6 +28,7 @@ function handleAuthError(error: any, res: Response, context: string) {
         OTP_EXPIRED:              { status: 400 },
         INVALID_OTP:              { status: 400 },
         INVALID_ATTEMPT:          { status: 400 },
+        ATTEMPT_AND_CODE_REQUIRED: { status: 400 },
         INVALID_CREDENTIALS:      { status: 401 },
         INVALID_GOOGLE_TOKEN:     { status: 401 },
         INVALID_APPLE_TOKEN:      { status: 401 },
@@ -75,7 +76,6 @@ export class AuthController {
     static async requestSignupOtp(req: Request, res: Response) {
         try {
             const { phoneNumber, method, email } = req.body;
-            if (!phoneNumber) return res.status(400).json({ success: false, error: "PHONE_REQUIRED" });
             await AuthService.requestSignupOtp({ phoneNumber, method, email });
             return res.status(200).json({ success: true, message: "OTP sent" });
         } catch (e: any) { return handleAuthError(e, res, "requestSignupOtp"); }
@@ -85,7 +85,6 @@ export class AuthController {
     static async verifySignup(req: Request, res: Response) {
         try {
             const { phoneNumber, code, name, firstName, lastName, email } = req.body;
-            if (!phoneNumber || !code) return res.status(400).json({ success: false, error: "PHONE_AND_CODE_REQUIRED" });
             const result = await AuthService.verifySignup({ phoneNumber, code, name, firstName, lastName, email, req });
             setRefreshCookie(res, result.refreshToken);
             return res.status(201).json({ success: true, user: result.user, accessToken: result.accessToken });
@@ -96,7 +95,6 @@ export class AuthController {
     static async requestLoginOtp(req: Request, res: Response) {
         try {
             const { phoneNumber } = req.body;
-            if (!phoneNumber) return res.status(400).json({ success: false, error: "PHONE_REQUIRED" });
             const result = await AuthService.requestLoginOtp({
                 phoneNumber,
                 ipAddress: req.ip || "unknown",
@@ -106,8 +104,7 @@ export class AuthController {
         
             return res.status(200).json({
                 success: true,
-                skipOtp: result.skipOtp,
-                ...(result.skipOtp ? { userUuid: result.userUuid } : { attemptUuid: result.attemptUuid }),
+                attemptUuid: result.attemptUuid,
                 message: result.message,
             });
         } catch (e: any) { return handleAuthError(e, res, "requestLoginOtp"); }
@@ -116,8 +113,8 @@ export class AuthController {
     // POST /auth/login/verify
     static async verifyLoginOtp(req: Request, res: Response) {
         try {
-            const { attemptUuid, code, userUuid, trustedDevice } = req.body;
-            const result = await AuthService.verifyLoginOtp({ attemptUuid, code, userUuid, trustedDevice, req });
+            const { attemptUuid, code } = req.body;
+            const result = await AuthService.verifyLoginOtp({ attemptUuid, code, req });
         
             if (result.requires2FA) {
                 return res.status(200).json({ success: true, requires2FA: true, tempToken: result.tempToken, user: result.user });
@@ -132,7 +129,6 @@ export class AuthController {
     static async loginWithPassword(req: Request, res: Response) {
         try {
             const { email, phoneNumber, password } = req.body;
-            if (!password || (!email && !phoneNumber)) return res.status(400).json({ success: false, error: "CREDENTIALS_REQUIRED" });
             const result = await AuthService.loginWithPassword({ email, phoneNumber, password, req });
         
             if (result.requires2FA) {
@@ -203,7 +199,7 @@ export class AuthController {
     // POST /auth/logout/all
     static async logoutAll(req: Request, res: Response) {
         try {
-            const user = (req as any).user;
+            const user = req.user;
             if (!user) return res.status(401).json({ success: false, error: "UNAUTHORIZED" });
             await TokenService.revokeAllForUser(user.userUuid, "USER_LOGOUT");
             res.clearCookie("refreshToken");
@@ -214,9 +210,9 @@ export class AuthController {
     // GET /auth/sessions
     static async listSessions(req: Request, res: Response) {
         try {
-            const user = (req as any).user;
+            const user = req.user;
             if (!user) return res.status(401).json({ success: false, error: "UNAUTHORIZED" });
-            const sessions = await SessionService.listActive(user.uuid);
+            const sessions = await SessionService.listActive(user.userUuid);
             return res.status(200).json({ success: true, data: sessions });
         } catch { return res.status(500).json({ success: false, error: "FETCH_FAILED" }); }
     }
@@ -224,11 +220,11 @@ export class AuthController {
     // POST /auth/sessions/:uuid/revoke
     static async revokeSession(req: Request, res: Response) {
         try {
-            const user = (req as any).user;
+            const user = req.user;
             if (!user) return res.status(401).json({ success: false, error: "UNAUTHORIZED" });
-            const session = await prisma.session.findFirst({ where: { uuid: req.params.sessionUuid || req.params.uuid, userUuid: user.uuid } });
+            const session = await prisma.session.findFirst({ where: { uuid: req.params.uuid, userUuid: user.userUuid } });
             if (!session) return res.status(404).json({ success: false, error: "SESSION_NOT_FOUND" });
-            await SessionService.revokeSession({ sessionUuid: session.uuid, revokedBy: user.uuid, reason: "USER_REVOKE" });
+            await SessionService.revokeSession({ sessionUuid: session.uuid, revokedBy: user.userUuid, reason: "USER_REVOKE" });
             return res.status(200).json({ success: true, message: "Session revoked" });
         } catch { return res.status(500).json({ success: false, error: "REVOKE_FAILED" }); }
     }
@@ -238,7 +234,7 @@ export class AuthController {
     // POST /auth/email/send-verification
     static async sendEmailVerification(req: Request, res: Response) {
         try {
-            const user = (req as any).user;
+            const user = req.user;
             if (!user) return res.status(401).json({ success: false, error: "UNAUTHORIZED" });
             await EmailVerificationService.sendVerificationEmail(user.userUuid);
             return res.status(200).json({ success: true, message: "Verification email sent" });
@@ -258,7 +254,7 @@ export class AuthController {
     // POST /auth/email/resend
     static async resendEmailVerification(req: Request, res: Response) {
         try {
-            const user = (req as any).user;
+            const user = req.user;
             if (!user) return res.status(401).json({ success: false, error: "UNAUTHORIZED" });
             await EmailVerificationService.resendVerificationEmail(user.userUuid);
             return res.status(200).json({ success: true, message: "Verification email resent" });
@@ -269,12 +265,11 @@ export class AuthController {
     // POST /auth/password/change
     static async changePassword(req: Request, res: Response) {
         try {
-            const user = (req as any).user;
+            const user = req.user;
             if (!user) return res.status(401).json({ success: false, error: "UNAUTHORIZED" });
             const { currentPassword, newPassword } = req.body;
-            if (!currentPassword || !newPassword || newPassword.length < 8) return res.status(400).json({ success: false, error: "INVALID_INPUT" });
         
-            const dbUser = await prisma.user.findUnique({ where: { uuid: user.uuid }, select: { passwordHash: true, password: true } });
+            const dbUser = await prisma.user.findUnique({ where: { uuid: user.userUuid }, select: { passwordHash: true, password: true } });
             const passField = dbUser?.passwordHash || dbUser?.password;
             if (!passField) return res.status(400).json({ success: false, error: "NO_PASSWORD_SET" });
         
@@ -282,7 +277,7 @@ export class AuthController {
             if (!(await bcrypt.compare(currentPassword, passField))) return res.status(401).json({ success: false, error: "INVALID_CURRENT_PASSWORD" });
     
             await prisma.user.update({
-                where: { uuid: user.uuid },
+                where: { uuid: user.userUuid },
                 data: {
                     passwordHash: await bcrypt.hash(newPassword, 12),
                     failedLoginAttempts: 0,
@@ -291,9 +286,9 @@ export class AuthController {
                     tokenVersion: { increment: 1 },
                 },
             });
-            await TokenService.revokeAllForUser(user.uuid, "PASSWORD_CHANGED");
+            await TokenService.revokeAllForUser(user.userUuid, "PASSWORD_CHANGED");
         
-            const tokens = await TokenService.issueTokenPair({ userUuid: user.uuid, tenantUuid: user.tenantUuid, role: user.role, req });
+            const tokens = await TokenService.issueTokenPair({ userUuid: user.userUuid, tenantUuid: user.tenantUuid, role: user.role, req });
             setRefreshCookie(res, tokens.refreshToken);
             return res.status(200).json({ success: true, message: "Password changed", accessToken: tokens.accessToken });
         } catch (e: any) { return handleAuthError(e, res, "changePassword"); }
@@ -325,7 +320,7 @@ export class AuthController {
     // POST /auth/2fa/setup
     static async setup2FA(req: Request, res: Response) {
         try {
-            const user = (req as any).user;
+            const user = req.user;
             if (!user) return res.status(401).json({ success: false, error: "UNAUTHORIZED" });
             const result = await TwoFactorService.setup(user.userUuid);
             return res.status(200).json({ success: true, data: result });
@@ -335,7 +330,7 @@ export class AuthController {
       // POST /auth/2fa/enable
     static async enable2FA(req: Request, res: Response) {
         try {
-            const user = (req as any).user;
+            const user = req.user;
             if (!user) return res.status(401).json({ success: false, error: "UNAUTHORIZED" });
             const { code } = req.body;
             if (!code) return res.status(400).json({ success: false, error: "CODE_REQUIRED" });
@@ -350,7 +345,6 @@ export class AuthController {
     static async verify2FA(req: Request, res: Response) {
         try {
             const { tempToken, code, isBackupCode } = req.body;
-            if (!tempToken || !code) return res.status(400).json({ success: false, error: "TOKEN_AND_CODE_REQUIRED" });
             const result = await AuthService.verify2FA({ tempToken, code, isBackupCode, req });
             setRefreshCookie(res, result.refreshToken);
             return res.status(200).json({ success: true, user: result.user, accessToken: result.accessToken });
@@ -361,7 +355,7 @@ export class AuthController {
     // GET /auth/me
     static async me(req: Request, res: Response) {
         try {
-            const user = (req as any).user;
+            const user = req.user;
             if (!user) return res.status(401).json({ success: false, error: "UNAUTHORIZED" });
         
             const dbUser = await prisma.user.findUnique({

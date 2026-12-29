@@ -96,6 +96,9 @@ export class SessionService {
     }
  
     static async listActive(userUuid: string) {
+        // Prisma ignores an undefined filter: this would list everyone's sessions
+        if (!userUuid) throw new Error("IDENTITY_REQUIRED");
+
         return prisma.session.findMany({
             where: {
                 userUuid,

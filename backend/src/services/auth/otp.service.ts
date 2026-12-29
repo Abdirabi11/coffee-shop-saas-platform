@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import bcrypt from "bcryptjs";
 
 export const hashOtp = async (otp: string) => {
@@ -9,7 +10,7 @@ export const compareOtp = async (otp: string, hash: string) => {
 };
  
 export const generateOtp = () => {
-  return Math.floor(100000 + Math.random() * 900000).toString();
+  return crypto.randomInt(100000, 1000000).toString();
 };
 
 export const otpExpiry = () => {
