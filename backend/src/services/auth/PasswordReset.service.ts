@@ -12,22 +12,20 @@ export class PasswordResetService{
         method: "EMAIL" | "SMS";
     }) {
         try {
-            const user = await prisma.user.findFirst({
-                where: {
-                    OR: [
-                        { phoneNumber: input.phoneNumber },
-                        { email: input.email },
-                    ],
-                },
-            });
-        
-            if (!user) {
-                // Don't reveal if user exists
+            // Exactly the identifier given. Prisma ignores undefined filters,
+            // so one must never be built from a missing value.
+            const where = input.email
+                ? { email: input.email.toLowerCase() }
+                : input.phoneNumber
+                    ? { phoneNumber: input.phoneNumber }
+                    : null;
+            if (!where) throw new Error("IDENTIFIER_REQUIRED");
+
+            const user = await prisma.user.findUnique({ where });
+
+            // Same answer for an unknown and a banned account
+            if (!user || user.isBanned || user.isGloballyBanned) {
                 return { success: true };
-            };
-        
-            if (user.isBanned || user.isGloballyBanned) {
-                throw new Error("ACCOUNT_BANNED");
             };
 
             // Generate reset token
@@ -50,7 +48,9 @@ export class PasswordResetService{
             if (input.method === "EMAIL" && user.email) {
                 const resetLink = `${process.env.APP_URL}/reset-password?token=${resetToken}`;
                 
-                await EmailService.send({
+                // Not awaited: waiting for SMTP would make the answer slower
+                // for real accounts than unknown ones. send() never throws.
+                void EmailService.send({
                     to: user.email,
                     subject: "Reset Your Password",
                     template: "password-reset",
@@ -104,60 +104,24 @@ export class PasswordResetService{
                 .update(input.token)
                 .digest("hex");
 
-            // Find user with valid token
             const user = await prisma.user.findFirst({
                 where: {
                     resetToken: hashedToken,
                     resetTokenExpiry: { gt: new Date() },
                 },
+                select: { uuid: true, email: true },
             });
 
             if (!user) {
                 throw new Error("INVALID_OR_EXPIRED_TOKEN");
             };
 
-            // Validate password strength
+            // Checked before the token is used up, so it can be tried again
             if (input.newPassword.length < 8) {
                 throw new Error("PASSWORD_TOO_WEAK");
             }
 
-            // Hash new password
-            const hashedPassword = await bcrypt.hash(input.newPassword, 12);
-
-            // Update password and invalidate all tokens
-            await prisma.user.update({
-                where: { uuid: user.uuid },
-                data: {
-                    password: hashedPassword,
-                    resetToken: null,
-                    resetTokenExpiry: null,
-                    tokenVersion: { increment: 1 }, // Invalidate all refresh tokens
-                    passwordChangedAt: new Date(),
-                },
-            });
-
-            // Revoke all sessions
-            await prisma.refreshToken.updateMany({
-                where: { userUuid: user.uuid },
-                data: {
-                    status: "REVOKED",
-                    revoked: true,
-                    revokedAt: new Date(),
-                    revokedBy: "SYSTEM",
-                    revokedReason: "PASSWORD_CHANGED",
-                },
-            });
-
-            await prisma.session.updateMany({
-                where: { userUuid: user.uuid },
-                data: {
-                    status: "REVOKED",
-                    revoked: true,
-                    revokedAt: new Date(),
-                    revokedBy: "SYSTEM",
-                    revokedReason: "Password changed",
-                },
-            });
+            await this.consumeAndSetPassword(user.uuid, hashedToken, input.newPassword, "INVALID_OR_EXPIRED_TOKEN");
 
             logWithContext("info", "[PasswordReset] Password reset successful", {
                 userUuid: user.uuid,
@@ -209,23 +173,7 @@ export class PasswordResetService{
                 throw new Error("INVALID_CODE");
             };
 
-            // Hash new password
-            const hashedPassword = await bcrypt.hash(input.newPassword, 12);
-
-            // Update password
-            await prisma.user.update({
-                where: { uuid: user.uuid },
-                data: {
-                    password: hashedPassword,
-                    resetToken: null,
-                    resetTokenExpiry: null,
-                    tokenVersion: { increment: 1 },
-                    passwordChangedAt: new Date(),
-                },
-            });
-
-            // Revoke all sessions
-            await this.revokeAllSessions(user.uuid);
+            await this.consumeAndSetPassword(user.uuid, user.resetToken!, input.newPassword, "INVALID_OR_EXPIRED_CODE");
 
             logWithContext("info", "[PasswordReset] Password reset with code", {
                 userUuid: user.uuid,
@@ -238,6 +186,34 @@ export class PasswordResetService{
             });
             throw error;
         }
+    }
+
+    // Uses up the stored token and sets the password in one conditional update,
+    // so a token works once even when sent twice at the same time
+    private static async consumeAndSetPassword(
+        userUuid: string,
+        storedToken: string,
+        newPassword: string,
+        errorIfUsed: string
+    ) {
+        const passwordHash = await bcrypt.hash(newPassword, 12);
+
+        const consumed = await prisma.user.updateMany({
+            where: { uuid: userUuid, resetToken: storedToken, resetTokenExpiry: { gt: new Date() } },
+            data: {
+                passwordHash,
+                password: null, // legacy column; login prefers passwordHash
+                resetToken: null,
+                resetTokenExpiry: null,
+                failedLoginAttempts: 0,
+                lockedUntil: null,
+                tokenVersion: { increment: 1 }, // Invalidate all tokens
+                passwordChangedAt: new Date(),
+            },
+        });
+        if (consumed.count === 0) throw new Error(errorIfUsed);
+
+        await this.revokeAllSessions(userUuid);
     }
 
     private static async revokeAllSessions(userUuid: string) {

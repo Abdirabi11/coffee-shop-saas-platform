@@ -4,7 +4,8 @@ import { logWithContext } from "../../infrastructure/observability/Logger.ts";
 import { MetricsService } from "../../infrastructure/observability/MetricsService.ts";
 
 // Values in templates come from customers and staff (names, addresses, item
-// options): escape them before they go into HTML
+// options) and input is stored as typed, so this is the only protection:
+// EVERY value put into HTML goes through escapeHtml, links and codes included
 function escapeHtml(value: unknown): string {
     return String(value ?? "")
         .replace(/&/g, "&amp;")
@@ -13,6 +14,8 @@ function escapeHtml(value: unknown): string {
         .replace(/"/g, "&quot;")
         .replace(/'/g, "&#39;");
 }
+
+const link = (url: unknown) => `<a href="${escapeHtml(url)}">${escapeHtml(url)}</a>`;
 
 // Amounts are stored in cents
 function money(cents: unknown, currency: unknown): string {
@@ -55,13 +58,15 @@ function renderEmailTemplate(template: string, data: any): string {
         case "receipt":
             return renderReceipt(data);
         case "email-verification":
-            return `<h1>Verify Your Email</h1><p>Click here to verify: <a href="${data.verificationLink}">${data.verificationLink}</a></p><p>Expires in ${data.expiresIn}.</p>`;
+            return `<h1>Verify Your Email</h1><p>Click here to verify: ${link(data.verificationLink)}</p><p>Expires in ${escapeHtml(data.expiresIn)}.</p>`;
         case "otp-verification":
-            return `<h1>Your Code: ${data.otp}</h1><p>Expires in ${data.expiresIn}.</p>`;
+            return `<h1>Your Code: ${escapeHtml(data.otp)}</h1><p>Expires in ${escapeHtml(data.expiresIn)}.</p>`;
         case "password-reset":
-            return `<h1>Reset Password</h1><p>Click here: <a href="${data.resetLink}">${data.resetLink}</a></p><p>Expires in ${data.expiresIn}.</p>`;
+            return `<h1>Reset Password</h1><p>Click here: ${link(data.resetLink)}</p><p>Expires in ${escapeHtml(data.expiresIn)}.</p>`;
         case "password-changed":
-            return `<h1>Password Changed</h1><p>Your password was changed at ${data.timestamp}.</p>`;
+            return `<h1>Password Changed</h1><p>Your password was changed at ${escapeHtml(data.timestamp)}.</p>`;
+        case "tenant-invitation":
+            return `<h1>You're invited to join ${escapeHtml(data.tenantName)}</h1><p>Role: ${escapeHtml(String(data.role ?? "").replace(/_/g, " ").toLowerCase())}</p><p>Accept the invitation: ${link(data.inviteLink)}</p><p>Expires in ${escapeHtml(data.expiresIn)}.</p>`;
         default:
             return `<pre>${escapeHtml(JSON.stringify(data, null, 2))}</pre>`;
     }

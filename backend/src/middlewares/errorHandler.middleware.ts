@@ -1,10 +1,22 @@
 import type { Request, Response, NextFunction } from "express";
+import { env } from "../config/env.ts";
 import { logger } from "../infrastructure/observability/Logger.ts";
+import { AppError } from "../utils/AppError.ts";
+import { GENERIC_SERVER_MESSAGE } from "./errorEnvelope.middleware.ts";
 
 interface HttpError extends Error {
   statusCode?: number;
   status?: number;
   code?: string;
+  type?: string; // set by body-parser
+}
+
+// Body-parser errors, with our wording: theirs quotes the request body
+function asAppError(err: HttpError): AppError | undefined {
+  if (err instanceof AppError) return err;
+  if (err.type === "entity.parse.failed") return new AppError(400, "INVALID_JSON", "The request body is not valid JSON");
+  if (err.type === "entity.too.large") return new AppError(413, "PAYLOAD_TOO_LARGE", "The request body is too large");
+  return undefined;
 }
 
 export function notFoundHandler(req: Request, res: Response) {
@@ -27,9 +39,31 @@ export function errorHandler(
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   next: NextFunction
 ) {
+  const appError = asAppError(err);
+  if (appError && appError.status < 500) {
+    logger.warn({
+      msg: "Request rejected",
+      requestId: req.requestId,
+      method: req.method,
+      path: req.originalUrl,
+      statusCode: appError.status,
+      errorCode: appError.code,
+    });
+    res.status(appError.status).json({
+      success: false,
+      error: {
+        code: appError.code,
+        message: appError.message,
+        ...(appError.details !== undefined && { details: appError.details }),
+      },
+      requestId: req.requestId,
+    });
+    return;
+  }
+
   const statusCode = err.statusCode ?? err.status ?? 500;
   const isServerError = statusCode >= 500;
-  const isProduction = process.env.NODE_ENV === "production";
+  const isProduction = env.NODE_ENV === "production";
 
   logger.error({
     msg: "Unhandled request error",
@@ -45,7 +79,7 @@ export function errorHandler(
 
   const message =
     isServerError && isProduction
-      ? "An unexpected error occurred. Please try again later."
+      ? GENERIC_SERVER_MESSAGE
       : err.message || "An error occurred";
 
   res.status(statusCode).json({

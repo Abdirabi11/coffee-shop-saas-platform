@@ -1,4 +1,5 @@
 import type { Request, Response } from "express";
+import type { ZodError } from "zod";
 import prisma from "../../config/prisma.ts"
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
 import { AuthService } from "../../services/auth/Auth.service.ts";
@@ -9,6 +10,8 @@ import { SocialAuthService } from "../../services/auth/SocialAuth.service.ts";
 import { TwoFactorService } from "../../services/auth/TwoFactor.service.ts";
 import { PasswordResetService } from "../../services/auth/PasswordReset.service.ts";
 import { EmailVerificationService } from "../../services/auth/EmailVerification.service.ts";
+import { verifyPassword } from "../../services/auth/passwordHash.ts";
+import { forgotPasswordSchema, resetPasswordSchema } from "../../validators/auth.validator.ts";
 
  
 // ── Error handler ────────────────────────────────────────────────────────────
@@ -46,7 +49,7 @@ function handleAuthError(error: any, res: Response, context: string) {
         // Password reset
         RESET_TOKEN_EXPIRED:      { status: 400 },
         INVALID_RESET_TOKEN:      { status: 400 },
-        PASSWORD_TOO_SHORT:       { status: 400 },
+        PASSWORD_TOO_WEAK:        { status: 400 },
         // 2FA
         TWO_FA_ALREADY_ENABLED:   { status: 400 },
         TWO_FA_NOT_SETUP:         { status: 400 },
@@ -61,6 +64,16 @@ function handleAuthError(error: any, res: Response, context: string) {
     return res.status(500).json({ success: false, error: "INTERNAL_ERROR" });
 }
  
+// Same shape as validateZod
+function validationError(res: Response, error: ZodError) {
+    return res.status(400).json({
+        success: false,
+        error: "VALIDATION_ERROR",
+        message: "Invalid request data",
+        details: error.issues.map((issue) => ({ field: issue.path.join("."), message: issue.message })),
+    });
+}
+
 function setRefreshCookie(res: Response, token: string) {
     res.cookie("refreshToken", token, {
         httpOnly: true,
@@ -274,7 +287,7 @@ export class AuthController {
             if (!passField) return res.status(400).json({ success: false, error: "NO_PASSWORD_SET" });
         
             const bcrypt = await import("bcryptjs");
-            if (!(await bcrypt.compare(currentPassword, passField))) return res.status(401).json({ success: false, error: "INVALID_CURRENT_PASSWORD" });
+            if (!(await verifyPassword(currentPassword, passField)).valid) return res.status(401).json({ success: false, error: "INVALID_CURRENT_PASSWORD" });
     
             await prisma.user.update({
                 where: { uuid: user.userUuid },
@@ -297,9 +310,9 @@ export class AuthController {
     // POST /auth/password/forgot
     static async forgotPassword(req: Request, res: Response) {
         try {
-            const { email } = req.body;
-            if (!email) return res.status(400).json({ success: false, error: "EMAIL_REQUIRED" });
-            await PasswordResetService.requestReset(email);
+            const parsed = forgotPasswordSchema.safeParse(req.body);
+            if (!parsed.success) return validationError(res, parsed.error);
+            await PasswordResetService.requestReset({ email: parsed.data.email, method: "EMAIL" });
             // Always return success to prevent email enumeration
             return res.status(200).json({ success: true, message: "If the email exists, a reset link has been sent" });
         } catch (e: any) { return handleAuthError(e, res, "forgotPassword"); }
@@ -308,10 +321,9 @@ export class AuthController {
     // POST /auth/password/reset
     static async resetPassword(req: Request, res: Response) {
         try {
-            const { token, newPassword } = req.body;
-            if (!token || !newPassword) return res.status(400).json({ success: false, error: "TOKEN_AND_PASSWORD_REQUIRED" });
-            if (newPassword.length < 8) return res.status(400).json({ success: false, error: "PASSWORD_TOO_SHORT" });
-            await PasswordResetService.resetPassword({ token, newPassword });
+            const parsed = resetPasswordSchema.safeParse(req.body);
+            if (!parsed.success) return validationError(res, parsed.error);
+            await PasswordResetService.resetPassword(parsed.data);
             return res.status(200).json({ success: true, message: "Password reset. Please login." });
         } catch (e: any) { return handleAuthError(e, res, "resetPassword"); }
     }

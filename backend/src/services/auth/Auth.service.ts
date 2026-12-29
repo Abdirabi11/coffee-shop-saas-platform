@@ -7,6 +7,7 @@ import { SMSService } from "../notification/Sms.service.ts";
 import { EmailService } from "../notification/Email.service.ts";
 import { FraudService } from "../security/Fraud.service.ts";
 import { TokenService } from "./Token.service.ts";
+import { verifyPassword } from "./passwordHash.ts";
 import { DeviceTrustService } from "../security/DeviceTrust.service.ts";
 import { TwoFactorService } from "./TwoFactor.service.ts";
 import { redis } from "../../lib/redis.ts";
@@ -316,7 +317,7 @@ export class AuthService {
     const passwordField = user.passwordHash || user.password;
     if (!passwordField) throw new Error("NO_PASSWORD_SET");
  
-    const valid = await bcrypt.compare(input.password, passwordField);
+    const { valid, needsRehash } = await verifyPassword(input.password, passwordField);
     if (!valid) {
       const updated = await prisma.user.update({
         where: { uuid: user.uuid },
@@ -332,6 +333,15 @@ export class AuthService {
       }
  
       throw new Error("INVALID_CREDENTIALS");
+    }
+ 
+    if (needsRehash) {
+      // Only if the hash is still the one just checked: a password changed
+      // meanwhile must win
+      await prisma.user.updateMany({
+        where: { uuid: user.uuid, passwordHash: user.passwordHash, password: user.password },
+        data: { passwordHash: await bcrypt.hash(input.password, 12), password: null },
+      });
     }
  
     const requires2FA = await TwoFactorService.isRequired(user.uuid);

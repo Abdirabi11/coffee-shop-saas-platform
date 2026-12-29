@@ -6,6 +6,7 @@ import { KitchenTicketService } from "../services/realtime/KitchenTicket.service
 import { StoreStatusService } from "../services/store/StoreStatus.service.ts";
 import prisma from "../config/prisma.ts";
 import { verifyAccessToken } from "../utils/jwt.ts";
+import { env } from "../config/env.ts";
 import type { AccessTokenPayload } from "../types/auth.types.ts";
 
 // Who the socket is, from the database at handshake (not token claims)
@@ -72,7 +73,7 @@ export class DashboardSocket {
   constructor(server: Server) {
     this.io = new SocketIOServer(server, {
     cors: {
-      origin: process.env.CLIENT_URL,
+      origin: env.CORS_ORIGINS,
       credentials: true,
     },
       path: "/socket.io/dashboard",

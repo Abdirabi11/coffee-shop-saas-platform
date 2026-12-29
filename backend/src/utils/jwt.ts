@@ -1,10 +1,9 @@
-import "dotenv/config";  
 import jwt from "jsonwebtoken";
+import { env } from "../config/env.ts";
 import type { RefreshTokenPayload, AccessTokenPayload } from "../types/auth.types.ts";
 
 
-const ACCESS_TOKEN_SECRET = process.env.ACCESS_TOKEN_SECRET!;
-const REFRESH_TOKEN_SECRET = process.env.REFRESH_TOKEN_SECRET!;
+const { ACCESS_TOKEN_SECRET, REFRESH_TOKEN_SECRET } = env;
   
 export const signAccessToken = (payload: AccessTokenPayload) => {
     return jwt.sign(payload, ACCESS_TOKEN_SECRET, {

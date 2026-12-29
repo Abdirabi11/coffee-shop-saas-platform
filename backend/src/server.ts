@@ -1,7 +1,5 @@
-import dotenv from "dotenv";
-
-dotenv.config();  
-
+// First: checks the environment before any other module reads it
+import { env } from "./config/env.ts";
 import express from "express";
 import cors from "cors";
 import cookieParser from "cookie-parser";
@@ -32,7 +30,7 @@ import publicCategoryRoutes from "./routes/public/category.routes.ts";
 import { startScheduler } from "./jobs/scheduler.ts"
 import { MetricsService } from "./infrastructure/observability/MetricsService.ts";
 import { compressionMiddleware } from "./middlewares/compression.middleware.ts";
-import { corsMiddleware } from "./middlewares/cors.middleware.ts";
+import { errorEnvelope } from "./middlewares/errorEnvelope.middleware.ts";
 import { securityHeadersMiddleware } from "./middlewares/securityHeaders.middleware.ts";
 import { requestIdMiddleware } from "./middlewares/requestId.middleware.ts";
 import { traceContext } from "./middlewares/traceContext.ts";
@@ -51,7 +49,7 @@ import { trustProxyHops } from "./utils/clientIp.ts";
 
 
 const app = express();
-const PORT: number = Number(process.env.PORT) || 5004;
+const PORT = env.PORT;
 
 // Number of reverse proxies in front of the app, so req.ip is the real
 // client (see utils/clientIp.ts). Default 0, no proxy: the TCP peer, with
@@ -62,12 +60,34 @@ const TRUST_PROXY_HOPS = trustProxyHops();
 app.set("trust proxy", TRUST_PROXY_HOPS);
 console.log(`🌐 trust proxy: ${TRUST_PROXY_HOPS} hop(s)`);
 
+// First, so every error below it gets the envelope, and with it the request
+// id, body-parser errors included
+app.use(errorEnvelope);
+app.use(requestIdMiddleware);
+
 app.use(helmet());
 app.use(securityHeadersMiddleware);
 
+// The only CORS middleware. Socket.IO uses the same origins.
 app.use(cors({
-  origin: process.env.CORS_ORIGIN || true,
+  origin: env.CORS_ORIGINS,
   credentials: true,
+  maxAge: 86400,
+  // docs/plan/ARCHITECTURE.md §5.1
+  allowedHeaders: [
+    "Content-Type",
+    "Authorization",
+    "x-tenant-uuid",
+    "x-tenant-id", // /api/public/categories, until it takes x-tenant-uuid
+    "x-client-type",
+    "x-device-id",
+    "x-fingerprint",
+    "Idempotency-Key",
+    "x-terminal-uuid",
+    "x-terminal-secret",
+    "x-request-id",
+  ],
+  exposedHeaders: ["ETag", "Retry-After", "X-RateLimit-Limit", "X-RateLimit-Remaining", "X-Request-Id", "Date"],
 }));
 
 app.use(compressionMiddleware);
@@ -83,7 +103,6 @@ app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true, limit: "10mb" }));
 app.use(cookieParser());
 
-app.use(requestIdMiddleware);
 app.use(traceContext);
 app.use(responseTimeMiddleware);
 
@@ -92,9 +111,6 @@ app.use(sanitizeInput);
 app.use(maintenanceGuard);
  
 app.use(deviceFingerprintMiddleware);
-
-//SECURITY & INFRASTRUCTURE
-app.use(corsMiddleware);
 
 // AUTHENTICATED ROUTES
 // app.use("/api", [

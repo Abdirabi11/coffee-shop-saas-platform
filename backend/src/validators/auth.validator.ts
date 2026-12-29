@@ -48,6 +48,16 @@ export const changePasswordSchema = z.object({
     newPassword: z.string().min(8, "Password must be at least 8 characters").max(1000),
 });
 
+export const forgotPasswordSchema = z.object({
+    email: z.string().email().max(254),
+});
+
+// Password length is checked by PasswordResetService (PASSWORD_TOO_WEAK)
+export const resetPasswordSchema = z.object({
+    token: z.string().min(1).max(200),
+    newPassword: z.string().min(1).max(1000),
+});
+
 export const refreshTokenSchema = z.object({
     refreshToken: z.string().optional(), // Optional because it can come from cookie
 });
