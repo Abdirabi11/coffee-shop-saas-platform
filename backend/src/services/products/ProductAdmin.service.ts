@@ -2,6 +2,15 @@ import prisma from "../../config/prisma.ts";
 import { MenuCacheService } from "../menu/menuCache.service.ts";
 import { PlanLimitService } from "../billing/PlanLimit.service.ts";
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
+import { InventoryService } from "../inventory/inventory.service.ts";
+import { AppError } from "../../utils/AppError.ts";
+
+// Orders for a tracked product without an InventoryItem all fail
+const inventoryItemRequired = () => new AppError(
+    409,
+    "INVENTORY_ITEM_REQUIRED",
+    "Set the opening stock first: PUT /api/inventory/stores/:storeUuid/items/:productUuid"
+);
 
 // Every lookup and write is scoped to the caller's verified tenant (and store
 // where one is given): a product or category of another tenant is simply not
@@ -38,6 +47,8 @@ export class ProductAdminService {
         preparationTime?: number;
         triggeredBy: string;
     }) {
+        // A new product has no InventoryItem yet
+        if (input.trackInventory) throw inventoryItemRequired();
         await this.assertCategoryInStore(input.tenantUuid, input.storeUuid, input.categoryUuid);
 
         // The plan's product limit is checked under the plan lock, in the same
@@ -104,9 +115,23 @@ export class ProductAdminService {
 
         const priceChanged = input.updateData.basePrice && input.updateData.basePrice !== product.basePrice;
 
-        const updated = await prisma.product.update({
-            where: { uuid: input.productUuid, tenantUuid: input.tenantUuid },
-            data: input.updateData,
+        const { trackInventory } = input.updateData;
+        const updated = await prisma.$transaction(async (tx) => {
+            if (trackInventory === true && !product.trackInventory) {
+                const item = await tx.inventoryItem.findFirst({
+                    where: { productUuid: product.uuid, tenantUuid: product.tenantUuid, storeUuid: product.storeUuid },
+                    select: { uuid: true },
+                });
+                if (!item) throw inventoryItemRequired();
+            }
+            // Same rule as DELETE on the inventory item
+            if (trackInventory === false && product.trackInventory) {
+                await InventoryService.lockUnreserved(tx, { tenantUuid: product.tenantUuid, productUuid: product.uuid });
+            }
+            return tx.product.update({
+                where: { uuid: input.productUuid, tenantUuid: input.tenantUuid },
+                data: input.updateData,
+            });
         });
 
         await MenuCacheService.invalidate({

@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 import { planLimitErrorResponse } from "../../../services/billing/PlanLimit.service.ts";
 import { ProductAdminService } from "../../../services/products/ProductAdmin.service.ts";
+import { AppError } from "../../../utils/AppError.ts";
 
 
 export class ProductAdminController {
@@ -15,6 +16,7 @@ export class ProductAdminController {
             });
             return res.status(201).json({ success: true, product });
         } catch (error: any) {
+            if (error instanceof AppError) throw error;
             if (error.message === "CATEGORY_NOT_IN_STORE") {
                 return res.status(400).json({ error: "CATEGORY_NOT_IN_STORE", message: "Category does not belong to this store" });
             }
@@ -37,6 +39,7 @@ export class ProductAdminController {
             });
             return res.status(200).json({ success: true, product });
         } catch (error: any) {
+            if (error instanceof AppError) throw error;
             if (error.message === "PRODUCT_NOT_FOUND") {
                 return res.status(404).json({ error: "PRODUCT_NOT_FOUND", message: "Product not found" });
             }

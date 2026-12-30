@@ -34,7 +34,12 @@ export class InventoryOrderService {
                         storeUuid: input.storeUuid,
                         productUuid: item.productUuid,
                     },
+                    include: { product: { select: { trackInventory: true } } },
                 });
+
+                // The row outlives tracking (its history is kept): without
+                // this, stopping it would not stop OUT_OF_STOCK
+                if (inventory && !inventory.product.trackInventory) continue;
 
                 if (!inventory) {
                     const product = await client.product.findUnique({
@@ -293,8 +298,9 @@ export class InventoryOrderService {
 
                 const inventory = await client.inventoryItem.findFirst({
                     where: { tenantUuid: order.tenantUuid, storeUuid: order.storeUuid, productUuid },
-                    select: { uuid: true },
+                    select: { uuid: true, product: { select: { trackInventory: true } } },
                 });
+                if (inventory && !inventory.product.trackInventory) continue; // tracking was stopped
                 if (!inventory) {
                     const product = await client.product.findUnique({
                         where: { uuid: productUuid },
@@ -562,10 +568,10 @@ export class InventoryOrderService {
                         storeUuid: input.storeUuid,
                         productUuid: item.productUuid,
                     },
-                    select: { uuid: true },
+                    select: { uuid: true, product: { select: { trackInventory: true } } },
                 });
 
-                if (!inventory) continue;
+                if (!inventory?.product.trackInventory) continue;
 
                 // The sale has already happened, so this never rejects: it
                 // decrements (clamped at 0) in one statement. The subquery

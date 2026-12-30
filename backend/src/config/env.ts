@@ -43,6 +43,11 @@ const schema = z.object({
     EVC_PLUS_API_URL: optionalUrl,
     EVC_PLUS_API_KEY: z.string().optional(),
     EVC_PLUS_MERCHANT_UUID: z.string().optional(),
+
+    // Menu image uploads answer 503 until all three are set
+    CLOUDINARY_CLOUD_NAME: z.string().regex(/^[A-Za-z0-9_-]+$/, "is not a Cloudinary cloud name").optional(),
+    CLOUDINARY_API_KEY: z.string().optional(),
+    CLOUDINARY_API_SECRET: z.string().optional(),
 });
 
 // Optional while developing; in production a missing one breaks emailed

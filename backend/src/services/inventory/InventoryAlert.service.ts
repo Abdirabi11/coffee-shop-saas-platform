@@ -109,7 +109,7 @@ export class InventoryAlertService {
                 status: { in: ["LOW_STOCK", "OUT_OF_STOCK"] },
             },
             include: {
-                product: { select: { name: true, price: true } },
+                product: { select: { name: true, basePrice: true } },
                 store: { select: { name: true } },
             },
             orderBy: { availableStock: "asc" },

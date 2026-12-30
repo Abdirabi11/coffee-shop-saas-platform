@@ -11,6 +11,7 @@ import invitationRoutes from "./routes/tenant/invitation.routes.ts";
 import storeRoutes from "./routes/store/store.routes.ts"
 import menuRoutes from "./routes/menu/menu.routes.ts"
 import menuAdminRoutes from "./routes/menu/menuAdmin.routes.ts";
+import inventoryRoutes from "./routes/inventory/inventory.routes.ts";
 import staffRoutes from "./routes/staff/staff.routes.ts";
 import orderRoutes from "./routes/order/order.routes.ts"
 import kitchenRoutes from "./routes/kitchen/kitchen.routes.ts";
@@ -131,6 +132,7 @@ app.use("/api/tenant", tenantRoutes);
 app.use("/api/invitations", invitationRoutes);
 app.use("/api/menu", menuRoutes);
 app.use("/api/admin/menu", menuAdminRoutes);
+app.use("/api/inventory", inventoryRoutes);
 app.use("/api/staff", staffRoutes);
 app.use("/api/order", orderRoutes);
 app.use("/api/kitchen", kitchenRoutes);
