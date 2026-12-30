@@ -100,6 +100,9 @@ export class MenuService {
                     },
                     orderBy: { order: "asc" },
                     include: {
+                        // InventoryItem is the stock orders draw on;
+                        // Product.currentStock is never updated by a sale
+                        inventory: { select: { availableStock: true } },
                         optionGroups: {
                             where: { optionGroup: { isActive: true } },
                             orderBy: { displayOrder: "asc" },
@@ -151,8 +154,8 @@ export class MenuService {
                         calories: product.calories,
                         preparationTime: product.preparationTime,
                         trackInventory: product.trackInventory,
-                        inStock: product.trackInventory ? (product.currentStock ?? 0) > 0 : true,
-                        currentStock: product.trackInventory ? product.currentStock : null,
+                        inStock: product.trackInventory ? (product.inventory?.availableStock ?? 0) > 0 : true,
+                        currentStock: product.trackInventory ? product.inventory?.availableStock ?? 0 : null,
                         optionGroups: product.optionGroups.map((pog) => ({
                             uuid: pog.optionGroup.uuid,
                             name: pog.optionGroup.name,
@@ -254,6 +257,7 @@ export class MenuService {
                 include: {
                     category: { select: { uuid: true, name: true } },
                     store: { select: { timezone: true } },
+                    inventory: { select: { availableStock: true } },
                     optionGroups: {
                         orderBy: { displayOrder: "asc" },
                         include: {
@@ -300,8 +304,8 @@ export class MenuService {
                 calories: product.calories,
                 preparationTime: product.preparationTime,
                 trackInventory: product.trackInventory,
-                inStock: product.trackInventory ? (product.currentStock ?? 0) > 0 : true,
-                currentStock: product.trackInventory ? product.currentStock : null,
+                inStock: product.trackInventory ? (product.inventory?.availableStock ?? 0) > 0 : true,
+                currentStock: product.trackInventory ? product.inventory?.availableStock ?? 0 : null,
                 optionGroups: product.optionGroups.map((pog) => ({
                     uuid: pog.optionGroup.uuid,
                     name: pog.optionGroup.name,
@@ -341,6 +345,7 @@ export class MenuService {
             const product = await prisma.product.findUnique({
                 where: { uuid: input.productUuid },
                 include: {
+                    inventory: { select: { availableStock: true } },
                     optionGroups: {
                         include: {
                             optionGroup: {
@@ -359,8 +364,9 @@ export class MenuService {
             if (!product.isActive || !product.isAvailable) {
                 return { valid: false, error: "PRODUCT_NOT_AVAILABLE", message: "Product is not available" };
             }
-            if (product.trackInventory && (product.currentStock ?? 0) < input.quantity) {
-                return { valid: false, error: "INSUFFICIENT_STOCK", message: "Insufficient stock", availableStock: product.currentStock ?? 0 };
+            const availableStock = product.inventory?.availableStock ?? 0;
+            if (product.trackInventory && availableStock < input.quantity) {
+                return { valid: false, error: "INSUFFICIENT_STOCK", message: "Insufficient stock", availableStock };
             }
  
             const errors: string[] = [];

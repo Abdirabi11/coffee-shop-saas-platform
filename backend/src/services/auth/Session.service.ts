@@ -1,11 +1,15 @@
+import { RevokeReason, type Prisma } from "@prisma/client";
 import prisma from "../../config/prisma.ts"
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
 import { MetricsService } from "../../infrastructure/observability/MetricsService.ts";
 import { clientIp } from "../../utils/clientIp.ts";
+import { hashRefreshToken } from "../../utils/jwt.ts";
 
-
-const SESSION_EXPIRY_HOURS = 24;
-const MOBILE_SESSION_EXPIRY_HOURS = 720; // 30 days for offline-first mobile
+// Sessions take any text as their reason, refresh tokens only the enum
+function tokenRevokeReason(reason: string | undefined, revokedBy: string | undefined): RevokeReason {
+    if (reason && reason in RevokeReason) return reason as RevokeReason;
+    return !revokedBy || revokedBy === "SYSTEM" ? "SUSPICIOUS_ACTIVITY" : "ADMIN_REVOKE";
+}
  
 export class SessionService {
     static async create(input: {
@@ -13,8 +17,9 @@ export class SessionService {
         tenantUuid?: string;
         refreshTokenUuid: string;
         storeUuid?: string;
+        expiresAt: Date; // the refresh token's
         req: any;
-    }) {
+    }, tx: Prisma.TransactionClient = prisma) {
         const userAgent = input.req.headers["user-agent"] || "unknown";
         const deviceId = (input.req.headers["x-device-id"] as string) || "unknown";
 
@@ -26,13 +31,8 @@ export class SessionService {
         const ipAddress = clientIp(input.req);
     
         const deviceType = this.getDeviceType(userAgent);
-        const isMobile = deviceType === "MOBILE" || deviceType === "TABLET";
     
-        const expiryHours = isMobile
-            ? MOBILE_SESSION_EXPIRY_HOURS
-            : SESSION_EXPIRY_HOURS;
-    
-        return prisma.session.create({
+        return tx.session.create({
             data: {
                 userUuid: input.userUuid,
                 tenantUuid: input.tenantUuid,
@@ -45,7 +45,7 @@ export class SessionService {
                 deviceBrowser: this.extractBrowser(userAgent),
                 ipAddress,
                 userAgent,
-                expiresAt: new Date(Date.now() + expiryHours * 60 * 60 * 1000),
+                expiresAt: input.expiresAt,
                 status: "ACTIVE",
             },
         });
@@ -85,7 +85,7 @@ export class SessionService {
                 revoked: true,
                 revokedAt: new Date(),
                 status: "REVOKED",
-                revokedReason: (input.reason ?? "ADMIN_REVOKE") as any,
+                revokedReason: tokenRevokeReason(input.reason, input.revokedBy),
             },
         });
     
@@ -96,6 +96,9 @@ export class SessionService {
     }
  
     static async listActive(userUuid: string) {
+        // Prisma ignores an undefined filter: this would list everyone's sessions
+        if (!userUuid) throw new Error("IDENTITY_REQUIRED");
+
         return prisma.session.findMany({
             where: {
                 userUuid,
@@ -119,7 +122,7 @@ export class SessionService {
 
     static async logoutByToken(refreshToken: string) {
         const storedToken = await prisma.refreshToken.findUnique({
-            where: { token: refreshToken },
+            where: { token: hashRefreshToken(refreshToken) },
         });
     
         if (!storedToken) return;
@@ -191,7 +194,7 @@ export class SessionService {
 
     static async getSessionByRefreshToken(refreshToken: string) {
         const token = await prisma.refreshToken.findUnique({
-            where: { token: refreshToken },
+            where: { token: hashRefreshToken(refreshToken) },
             include: {
                 sessions: {
                     where: { status: "ACTIVE" },
@@ -249,9 +252,14 @@ export class SessionService {
         refreshTokenUuid: string,
         req: any
     ) {
+        const { expiresAt } = await prisma.refreshToken.findUniqueOrThrow({
+            where: { uuid: refreshTokenUuid },
+            select: { expiresAt: true },
+        });
         return this.create({
             userUuid,
             refreshTokenUuid,
+            expiresAt,
             storeUuid: req.headers?.["x-store-uuid"] as string,
             req,
         });

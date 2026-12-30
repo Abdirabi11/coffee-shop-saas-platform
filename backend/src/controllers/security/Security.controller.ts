@@ -1,4 +1,4 @@
-import { Request, Response } from "express";
+import type { Request, Response } from "express";
 import { DeviceTrustService } from "../../services/security/DeviceTrust.service.ts";
 
 
@@ -6,8 +6,7 @@ export class DeviceTrustController {
   // GET /api/v1/security/devices
   static async listDevices(req: Request, res: Response) {
     try {
-      const user = (req as any).user;
-      const devices = await DeviceTrustService.listTrustedDevices(user.uuid);
+      const devices = await DeviceTrustService.listTrustedDevices(req.user!.userUuid);
  
       return res.status(200).json({
         success: true,
@@ -28,20 +27,27 @@ export class DeviceTrustController {
     }
   }
  
-  // POST /api/v1/security/devices/:deviceUuid/revoke
+  // POST /api/v1/security/devices/:uuid/revoke
   static async revokeDevice(req: Request, res: Response) {
     try {
-      const user = (req as any).user;
-      const { deviceUuid } = req.params;
- 
-      await DeviceTrustService.revokeDeviceTrust({
-        userUuid: user.uuid,
-        deviceUuid,
-        revokedBy: user.uuid,
+      const { userUuid } = req.user!;
+      const result = await DeviceTrustService.revokeDeviceTrust({
+        userUuid,
+        deviceUuid: req.params.uuid,
+        revokedBy: userUuid,
       });
  
-      return res.status(200).json({ success: true, message: "Device trust revoked" });
+      return res.status(200).json({
+        success: true,
+        message: result.sessionsMatched
+          ? "Device revoked and signed out"
+          : "Device revoked. It sent no identifier, so its sessions could not be matched: end them from the session list.",
+        data: result,
+      });
     } catch (error: any) {
+      if (error.message === "DEVICE_NOT_FOUND") {
+        return res.status(404).json({ success: false, error: "DEVICE_NOT_FOUND" });
+      }
       return res.status(500).json({ success: false, error: "REVOKE_FAILED" });
     }
   }
@@ -49,7 +55,6 @@ export class DeviceTrustController {
   // GET /api/v1/security/devices/status
   static async getDeviceStatus(req: Request, res: Response) {
     try {
-      const user = (req as any).user;
       const fingerprint =
         (req.headers["x-fingerprint"] as string) ||
         (req.headers["x-device-fingerprint"] as string);
@@ -62,7 +67,7 @@ export class DeviceTrustController {
       }
  
       const status = await DeviceTrustService.getDeviceTrustStatus({
-        userUuid: user.uuid,
+        userUuid: req.user!.userUuid,
         deviceFingerprint: fingerprint,
       });
  

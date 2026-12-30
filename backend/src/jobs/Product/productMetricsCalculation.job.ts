@@ -1,142 +1,97 @@
-import dayjs from "dayjs"
 import prisma from "../../config/prisma.ts"
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
+import { storeDaysDue, type StoreDay } from "../Analytics/storeDays.ts";
 
-//Calculate daily metrics for all products
-//Runs daily at 2:00 AM
+// Stock is only known as of now. Near the end of the day that is the day's
+// closing stock; for an older day (recompute, backfill) it isn't.
+const STOCK_FRESH_MS = 12 * 60 * 60 * 1000;
+
+// Runs hourly. Writes ProductDailyMetrics for each store's previous local
+// calendar days (see storeDaysDue), over the completed orders created that day.
 export class ProductMetricsCalculationJob{
-    static async run(date: Date = new Date()){
-        const yesterday= dayjs(date).subtract(1, "day").startOf("day").toDate();
-        const today = dayjs(date).startOf("day").toDate();
+    static async run(now: Date = new Date(), opts: { storeUuids?: string[]; localDate?: string } = {}) {
+        const days = await storeDaysDue(now, opts);
 
-        logWithContext("info", "[ProductMetrics] Starting calculation", {
-            date: yesterday.toISOString(),
-        });
-
-        try {
-            // Get all active products
-            const products = await prisma.product.findMany({
-                where: {
-                    isActive: true,
-                    isDeleted: false,
-                },
-                select: {
-                    uuid: true,
-                    tenantUuid: true,
-                    storeUuid: true,
-                },
-            });
-
-            let processed = 0;
-            let failed = 0;
-
-            for (const product of products) {
-                try{
-                    await this.calculateProductMetrics({
-                        productUuid: product.uuid,
-                        tenantUuid: product.tenantUuid,
-                        storeUuid: product.storeUuid,
-                        date: yesterday,
-                    });
-            
-                    processed++;
-                } catch (error: any) {
-                    failed++;
-                    logWithContext("error", "[ProductMetrics] Failed to calculate metrics", {
-                        productUuid: product.uuid,
-                        error: error.message,
-                    });
-                }
-            };
-
-            logWithContext("info", "[ProductMetrics] Calculation completed", {
-                total: products.length,
-                processed,
-                failed,
-            });
-
-        } catch (error: any) {
-            logWithContext("error", "[ProductMetrics] Job failed", {
-                error: error.message,
-            });
-            throw error;  
+        let computed = 0;
+        let failed = 0;
+        for (const day of days) {
+            try {
+                await this.calculateStoreDay(day, now);
+                computed++;
+            } catch (error: any) {
+                failed++;
+                logWithContext("error", "[ProductMetrics] Store day failed", {
+                    storeUuid: day.storeUuid,
+                    date: day.localDate,
+                    error: error.message,
+                });
+            }
         }
+
+        if (days.length > 0) {
+            logWithContext("info", "[ProductMetrics] Completed", { storeDays: days.length, computed, failed });
+        }
+        return { computed, failed };
     }
 
-    //Calculate metrics for single product
-    private static async calculateProductMetrics(input: {
-        productUuid: string;
-        tenantUuid: string;
-        storeUuid: string;
-        date: Date;
-    }) {
-        const startOfDay = dayjs(input.date).startOf("day").toDate();
-        const endOfDay = dayjs(input.date).endOf("day").toDate();
+    // One statement for the whole store. A row for every active product, sold
+    // or not, plus any product that sold or already has a row for the day, so
+    // recomputing also corrects a row whose sales have since gone.
+    //
+    // OrderItem.subtotal is before the item's share of the discount and
+    // finalPrice after it, both without tax (OrderPricingService). Bounds are
+    // UTC wall time cast to timestamp, as in avgPrepMinutes.
+    static async calculateStoreDay(day: StoreDay, now: Date = new Date()) {
+        const { tenantUuid, storeUuid } = day;
+        const stockIsFresh = now.getTime() - day.end.getTime() < STOCK_FRESH_MS;
 
-        // Get order items for this product
-        const orderItems = await prisma.orderItem.findMany({
-            where: {
-                productUuid: input.productUuid,
-                order: {
-                status: "COMPLETED",
-                createdAt: {
-                    gte: startOfDay,
-                    lte: endOfDay,
-                },
-                },
-            },
-            include: {
-                order: true,
-            },
-        });
-
-        // Calculate metrics
-        const quantitySold = orderItems.reduce((sum, item) => sum + item.quantity, 0);
-        const ordersCount = new Set(orderItems.map(item => item.orderUuid)).size;
-        const revenueGross = orderItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
-        const revenueNet = orderItems.reduce((sum, item) => sum + (item.price - (item.discount || 0)) * item.quantity, 0);
-        const avgSellingPrice = quantitySold > 0 ? Math.round(revenueGross / quantitySold) : 0;
-
-        // Get inventory data
-        const inventory = await prisma.inventoryItem.findFirst({
-            where: {
-                productUuid: input.productUuid,
-                storeUuid: input.storeUuid,
-            },
-        });
-
-        // Upsert metrics
-        await prisma.productDailyMetrics.upsert({
-            where: {
-                tenantUuid_productUuid_storeUuid_date: {
-                tenantUuid: input.tenantUuid,
-                productUuid: input.productUuid,
-                storeUuid: input.storeUuid,
-                date: startOfDay,
-                },
-            },
-            update: {
-                quantitySold,
-                ordersCount,
-                revenueGross,
-                revenueNet,
-                avgSellingPrice,
-                stockAtEnd: inventory?.quantity,
-                calculatedAt: new Date(),
-            },
-            create: {
-                tenantUuid: input.tenantUuid,
-                storeUuid: input.storeUuid,
-                productUuid: input.productUuid,
-                date: startOfDay,
-                quantitySold,
-                ordersCount,
-                revenueGross,
-                revenueNet,
-                avgSellingPrice,
-                stockAtStart: inventory?.quantity,
-                stockAtEnd: inventory?.quantity,
-            },
-        });
+        return prisma.$executeRaw`
+            WITH sold AS (
+                SELECT i."productUuid",
+                       SUM(i."quantity")::int AS quantity,
+                       COUNT(DISTINCT i."orderUuid")::int AS orders,
+                       SUM(i."subtotal")::int AS gross,
+                       SUM(i."finalPrice")::int AS net
+                FROM "OrderItem" i
+                JOIN "Order" o ON o."uuid" = i."orderUuid"
+                WHERE o."tenantUuid" = ${tenantUuid}
+                  AND o."storeUuid" = ${storeUuid}
+                  AND o."status" = 'COMPLETED'
+                  AND o."createdAt" >= ${day.start.toISOString()}::timestamp
+                  AND o."createdAt" < ${day.end.toISOString()}::timestamp
+                GROUP BY i."productUuid"
+            )
+            INSERT INTO "ProductDailyMetrics" (
+                "uuid", "tenantUuid", "storeUuid", "productUuid", "date",
+                "quantitySold", "ordersCount", "revenueGross", "revenueNet", "avgSellingPrice",
+                "stockAtEnd", "calculatedAt", "createdAt"
+            )
+            SELECT gen_random_uuid()::text, p."tenantUuid", p."storeUuid", p."uuid", ${day.dateKey.toISOString()}::timestamp,
+                   COALESCE(s.quantity, 0), COALESCE(s.orders, 0), COALESCE(s.gross, 0), COALESCE(s.net, 0),
+                   COALESCE(ROUND(s.gross::numeric / NULLIF(s.quantity, 0))::int, 0),
+                   CASE WHEN ${stockIsFresh} THEN inv."currentStock" END,
+                   now() AT TIME ZONE 'UTC', now() AT TIME ZONE 'UTC'
+            FROM "Product" p
+            LEFT JOIN sold s ON s."productUuid" = p."uuid"
+            LEFT JOIN "InventoryItem" inv ON inv."productUuid" = p."uuid" AND inv."storeUuid" = p."storeUuid"
+            WHERE p."tenantUuid" = ${tenantUuid}
+              AND p."storeUuid" = ${storeUuid}
+              AND (
+                  (p."isActive" AND NOT p."isDeleted")
+                  OR s."productUuid" IS NOT NULL
+                  OR EXISTS (
+                      SELECT 1 FROM "ProductDailyMetrics" m
+                      WHERE m."productUuid" = p."uuid" AND m."date" = ${day.dateKey.toISOString()}::timestamp
+                  )
+              )
+            ON CONFLICT ("tenantUuid", "productUuid", "storeUuid", "date") DO UPDATE SET
+                "quantitySold" = EXCLUDED."quantitySold",
+                "ordersCount" = EXCLUDED."ordersCount",
+                "revenueGross" = EXCLUDED."revenueGross",
+                "revenueNet" = EXCLUDED."revenueNet",
+                "avgSellingPrice" = EXCLUDED."avgSellingPrice",
+                "stockAtEnd" = COALESCE(EXCLUDED."stockAtEnd", "ProductDailyMetrics"."stockAtEnd"),
+                "calculatedAt" = EXCLUDED."calculatedAt"
+        `;
     }
-} 
+}

@@ -1,10 +1,21 @@
 import express from "express";
 import { checkPermission } from "../../middlewares/staff/checkPermission.middleware.ts";
 import { validateRequest } from "../../middlewares/menu/validateRequest.ts";
-import { MenuValidators } from "../../validators/menu.validator.ts";
+import {
+    MenuValidators,
+    bulkUpdateAvailabilitySchema,
+    bulkUpdatePricesSchema,
+    createCategorySchema,
+    createProductSchema,
+    updateCategorySchema,
+    updateProductSchema,
+    uploadSignatureSchema,
+} from "../../validators/menu.validator.ts";
+import { rateLimitByUser } from "../../middlewares/rateLimitByTenant.middleware.ts";
+import { UploadController } from "../../controllers/menu/admin/Upload.controller.ts";
 import { ProductAdminController } from "../../controllers/menu/admin/ProductAdmin.controller.ts";
 import { CategoryAdminController } from "../../controllers/menu/admin/CategoryAdmin.controller.ts";
-import { authenticate, storeOf } from "../../middlewares/auth.middleware.ts";
+import { authenticate, storeOf, type StoreResolver } from "../../middlewares/auth.middleware.ts";
 import { requireTenantContext } from "../../middlewares/requireTenantContext.middleware.ts";
 import { MenuController } from "../../controllers/menu/Menu.controller.ts";
 import { MenuAnalyticsController } from "../../controllers/menu/Menuanalytics.controller.ts";
@@ -28,9 +39,11 @@ router.use(requireTenantContext);
 // Permission checks are at a store that belongs to the verified tenant:
 //   - /stores/:storeUuid, /categories/:storeUuid ...: that store
 //   - create / bulk routes: validateRequest runs FIRST, then the permission is
-//     checked at the validated body.storeUuid the handler uses
+//     checked at the validated body.storeUuid the handler uses (bodyStore; the
+//     default resolver would prefer a ?storeUuid= naming another store)
 //   - routes on one record: that record's own store (storeOf.record), never a
 //     client-supplied storeUuid, so a record of another store or tenant is 404
+const bodyStore: StoreResolver = (req) => req.body.storeUuid;
 const productStore = storeOf.record("product", "productUuid");
 const categoryStore = storeOf.record("category", "categoryUuid");
 const groupStore = storeOf.record("optionGroup", "groupUuid");
@@ -65,8 +78,9 @@ router.get(
 
 router.post(
     "/categories",
-    validateRequest(MenuValidators.createCategory),
-    checkPermission("menu.create"),
+    validateZod(createCategorySchema),
+    checkPermission("menu.create", bodyStore),
+    UploadController.requireOwnImage,
     CategoryAdminController.createCategory
 );
 
@@ -74,7 +88,7 @@ router.post(
 router.post(
     "/categories/reorder",
     validateZod(reorderCategoriesSchema),
-    checkPermission("menu.update"),
+    checkPermission("menu.update", bodyStore),
     MenuScheduleController.reorderCategories
 );
 
@@ -89,7 +103,8 @@ router.put(
 router.patch(
     "/categories/:categoryUuid",
     checkPermission("menu.update", categoryStore),
-    validateRequest(MenuValidators.updateCategory),
+    validateZod(updateCategorySchema),
+    UploadController.requireOwnImage,
     CategoryAdminController.updateCategory
 );
 
@@ -102,15 +117,17 @@ router.delete(
 // ─── Products ───────────────────────────────────────────────
 router.post(
     "/products",
-    validateRequest(MenuValidators.createProduct),
-    checkPermission("menu.create"),
+    validateZod(createProductSchema),
+    checkPermission("menu.create", bodyStore),
+    UploadController.requireOwnImage,
     ProductAdminController.createProduct
 );
 
 router.patch(
     "/products/:productUuid",
     checkPermission("menu.update", productStore),
-    validateRequest(MenuValidators.updateProduct),
+    validateZod(updateProductSchema),
+    UploadController.requireOwnImage,
     ProductAdminController.updateProduct
 );
 
@@ -129,23 +146,33 @@ router.put(
 
 router.post(
     "/products/bulk/prices",
-    validateRequest(MenuValidators.bulkUpdatePrices),
-    checkPermission("menu.update"),
+    validateZod(bulkUpdatePricesSchema),
+    checkPermission("menu.update", bodyStore),
     ProductAdminController.bulkUpdatePrices
 );
 
 router.post(
     "/products/bulk/availability",
-    validateRequest(MenuValidators.bulkUpdateAvailability),
-    checkPermission("menu.update"),
+    validateZod(bulkUpdateAvailabilitySchema),
+    checkPermission("menu.update", bodyStore),
     ProductAdminController.bulkUpdateAvailability
+);
+
+// ─── Images ─────────────────────────────────────────────────
+// Signs one upload from the browser straight to Cloudinary
+router.post(
+    "/uploads/signature",
+    validateZod(uploadSignatureSchema),
+    checkPermission("menu.update", bodyStore),
+    rateLimitByUser({ points: 60, duration: 3600, keyPrefix: "upload-signature" }),
+    UploadController.createSignature
 );
 
 // ─── Option Groups ──────────────────────────────────────────
 router.post(
     "/option-groups",
     validateRequest(MenuValidators.createOptionGroup),
-    checkPermission("menu.create"),
+    checkPermission("menu.create", bodyStore),
     OptionGroupAdminController.createOptionGroup
 );
 

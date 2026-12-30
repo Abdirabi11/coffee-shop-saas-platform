@@ -2,10 +2,13 @@ import express from "express"
 import { requireTenantContext } from "../../middlewares/requireTenantContext.middleware.ts";
 import { authenticate, authorize } from "../../middlewares/auth.middleware.ts";
 import { rateLimitByIP } from "../../middlewares/menu/Ratelimitbyip.middleware.ts";
+import { rateLimitByUser } from "../../middlewares/rateLimitByTenant.middleware.ts";
 import { TenantController } from "../../controllers/tenant/Tenant.controller.ts";
 import { TenantSecurityController } from "../../controllers/tenant/TenantSecurity.controller.ts";
 import { TenantStaffController } from "../../controllers/tenant/TenantStaff.controller.ts";
 import { OnboardingController } from "../../controllers/tenant/Onboarding.controller.ts";
+import { validateZod } from "../../middlewares/validateZod.ts";
+import { inviteStaffSchema } from "../../validators/staff.validator.ts";
 
 
 const router = express.Router();
@@ -18,7 +21,7 @@ router.use(authenticate);
 router.post("/", rateLimitByIP({ points: 5, duration: 3600 }), OnboardingController.createTenant);
 
 router.use(requireTenantContext);
-router.use(rateLimitByIP({ points: 60, duration: 60 }));
+router.use(rateLimitByUser({ points: 120, duration: 60, keyPrefix: "tenant" }));
  
 // ─── Dashboard (ADMIN, MANAGER) ────────────────────────────
 router.get("/dashboard", authorize("OWNER", "ADMIN", "MANAGER"), TenantController.getDashboard);
@@ -45,7 +48,7 @@ router.get("/invoices/:invoiceUuid/download", authorize("OWNER", "ADMIN"), Tenan
  
 // ─── Staff Management (OWNER, ADMIN) ────────────────────────
 router.get("/staff", authorize("OWNER", "ADMIN", "MANAGER"), TenantStaffController.listStaff);
-router.post("/staff/invite", authorize("OWNER", "ADMIN"), TenantStaffController.inviteStaff);
+router.post("/staff/invite", authorize("OWNER", "ADMIN"), validateZod(inviteStaffSchema), TenantStaffController.inviteStaff);
 router.patch("/staff/:staffUuid", authorize("OWNER", "ADMIN"), TenantStaffController.updateStaff);
 router.delete("/staff/:staffUuid", authorize("OWNER", "ADMIN"), TenantStaffController.removeStaff);
 router.get("/staff/invitations", authorize("OWNER", "ADMIN"), TenantStaffController.listInvitations);

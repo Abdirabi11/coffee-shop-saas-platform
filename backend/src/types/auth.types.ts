@@ -18,12 +18,13 @@ export interface AccessTokenPayload {
 
 export interface RefreshTokenPayload {
   userUuid: string;
+  tokenVersion: number;
+  jti: string;
 };
 
-export interface RefreshTokenPayload {
-  userUuid: string;
-  tokenVersion: number;
-};
+// How a client holds its refresh token: "web" in an HttpOnly cookie, "native"
+// in the app's own secure storage
+export type ClientType = "web" | "native";
 
 export interface AuthRequest extends Request {
   user?: {

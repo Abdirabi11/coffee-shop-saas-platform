@@ -3,7 +3,9 @@ import { requireTenantContext } from "../../middlewares/requireTenantContext.mid
 import { authenticate, authorize, authorizeStore } from "../../middlewares/auth.middleware.ts";
 import { StoreController } from "../../controllers/store/Store.controller.ts";
 import { OnboardingController } from "../../controllers/tenant/Onboarding.controller.ts";
-import { rateLimitByIP } from "../../middlewares/menu/Ratelimitbyip.middleware.ts";
+import { rateLimitByUser } from "../../middlewares/rateLimitByTenant.middleware.ts";
+import { validateZod } from "../../middlewares/validateZod.ts";
+import { deactivateStoreSchema, storePricingSchema } from "../../validators/store.validator.ts";
 
 
 
@@ -12,7 +14,7 @@ const router = express.Router();
 // All store routes require auth + tenant context
 router.use(authenticate);
 router.use(requireTenantContext);
-router.use(rateLimitByIP({ points: 60, duration: 60 }));
+router.use(rateLimitByUser({ points: 120, duration: 60, keyPrefix: "store" }));
  
 // ─── Store List & Info ──────────────────────────────────────
 // Tenant-wide list: tenant-level roles only (authorize). Everything under
@@ -23,6 +25,12 @@ router.post("/", authorize("OWNER", "TENANT_ADMIN"), OnboardingController.create
 router.get("/:storeUuid", authorizeStore("OWNER", "ADMIN", "MANAGER"),  StoreController.getStore);
 // Profile and timezone: tenant admins, or the store's own ADMIN (as for hours)
 router.patch("/:storeUuid", authorizeStore("OWNER", "ADMIN"), OnboardingController.updateStore);
+// Tax and service charge rates, for new orders
+router.patch("/:storeUuid/pricing", authorizeStore("OWNER", "ADMIN"), validateZod(storePricingSchema), StoreController.updatePricing);
+// Close for business and open again. Full login only: these take an access
+// token, and a PIN login (/api/staff/auth/pin) doesn't issue one.
+router.post("/:storeUuid/deactivate", authorizeStore("OWNER", "ADMIN"), validateZod(deactivateStoreSchema), StoreController.deactivate);
+router.post("/:storeUuid/reactivate", authorizeStore("OWNER", "ADMIN"), StoreController.reactivate);
 router.get("/:storeUuid/hours/status/public", StoreController.getOpenStatus);
 
  

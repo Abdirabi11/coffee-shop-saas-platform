@@ -102,7 +102,7 @@ export class OrderCancellationService{
         // that listener (handlers/order/order.handlers.ts) isn't registered,
         // and registering it as well would request the refund twice.
         if (refundRequired) {
-            await this.requestCancellationRefund(order.uuid, input);
+            await this.requestCancellationRefund(order, input);
         };
 
         // Like every other status change. Its inventory listener finds the
@@ -138,9 +138,11 @@ export class OrderCancellationService{
 
     // The cancellation has committed, so a failure here must not be lost:
     // flag the payment for review so it shows up for manual refund.
-    private static async requestCancellationRefund(orderUuid: string, input: CancelInput) {
+    private static async requestCancellationRefund(order: { uuid: string; tenantUuid: string }, input: CancelInput) {
+        const { uuid: orderUuid, tenantUuid } = order;
         try {
             const refund = await RefundService.requestRefund({
+                tenantUuid,
                 orderUuid,
                 reason: `ORDER_CANCELLED: ${input.reason}`,
                 requestedBy: input.cancelledBy,

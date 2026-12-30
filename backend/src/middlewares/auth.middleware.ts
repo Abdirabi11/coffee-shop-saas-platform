@@ -1,5 +1,7 @@
 import type { Request, Response, NextFunction } from "express";
+import jwt from "jsonwebtoken";
 import prisma from "../config/prisma.ts"
+import { AppError } from "../utils/AppError.ts";
 import { verifyAccessToken } from "../utils/jwt.ts";
 import { requireTenantContext } from "./requireTenantContext.middleware.ts";
 
@@ -14,44 +16,45 @@ export interface AuthRequest extends Request {
     };
 };
 
-export const authenticate= async (
-    req: Request,
-    res: Response,
-    next: NextFunction
-)=>{
-    try {
-        const authHeader= req.headers.authorization;
-        // console.log("AUTH HEADER:", req.headers.authorization);
-        if (!authHeader || !authHeader.startsWith("Bearer ")) {
-            return res.status(401).json({ message: "Unauthorized" });
-        };
+// Every way to fail has its own 401 code: clients refresh only on
+// ACCESS_TOKEN_EXPIRED. A database error is not one of them. It goes to the
+// error handler as a 500, so an outage doesn't sign anyone out.
+export const authenticate = async (req: Request, _res: Response, next: NextFunction) => {
+    const authHeader = req.headers.authorization;
+    if (!authHeader?.startsWith("Bearer ")) {
+        throw new AppError(401, "AUTH_REQUIRED", "Authentication required");
+    }
 
-        const token= authHeader.split(" ")[1];
-        const payload = verifyAccessToken(token);
-        // console.log("DECODED PAYLOAD:", payload);
-        // // console.log("USER UUID:", payload?.userUuid);
+    const payload = readAccessToken(authHeader.slice("Bearer ".length));
 
-        const user= await prisma.user.findUnique({
-            where: { uuid: payload.userUuid },
-            select: { tokenVersion: true, isBanned: true, globalRole: true },
-        });
-        if (!user || user.isBanned) {
-            return res.status(401).json({ message: "Account blocked" });
-        };
+    const user = await prisma.user.findUnique({
+        where: { uuid: payload.userUuid },
+        select: { tokenVersion: true, isBanned: true, globalRole: true },
+    });
+    if (!user || user.isBanned) {
+        throw new AppError(401, "ACCOUNT_BLOCKED", "Account blocked");
+    }
+    if (payload.tokenVersion !== user.tokenVersion) {
+        throw new AppError(401, "TOKEN_REVOKED", "Token revoked");
+    }
 
-        if (payload.tokenVersion !== user.tokenVersion) {
-            return res.status(401).json({ message: "Token revoked" });
-        };
-        
-        // globalRole from the DB, not the token: it decides SUPER_ADMIN
-        // access, and a demotion must apply without waiting for re-login
-        req.user = { ...payload, globalRole: user.globalRole };
-        next()
-    } catch (err: any) {
-        console.log("JWT ERROR:", err.message);
-        return res.status(401).json({ message: "Invalid or expired token" });
-    } 
+    // globalRole from the DB, not the token: it decides SUPER_ADMIN
+    // access, and a demotion must apply without waiting for re-login
+    req.user = { ...payload, globalRole: user.globalRole };
+    next();
 };
+
+function readAccessToken(token: string) {
+    try {
+        const payload = verifyAccessToken(token);
+        if (payload.userUuid) return payload;
+    } catch (error) {
+        if (error instanceof jwt.TokenExpiredError) {
+            throw new AppError(401, "ACCESS_TOKEN_EXPIRED", "Access token expired");
+        }
+    }
+    throw new AppError(401, "ACCESS_TOKEN_INVALID", "Invalid access token");
+}
 
 // ── Authorization ───────────────────────────────────────────────────────────
 // Roles come from verified records for the current tenant, never from the

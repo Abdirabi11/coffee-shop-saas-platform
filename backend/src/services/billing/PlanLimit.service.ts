@@ -43,14 +43,19 @@ export class PlanLimitService {
 
     // How much of a limit the tenant uses now.
     // Staff are people assigned to a store: TenantUser rows include customers
-    // (whose default role is STAFF), so they can't be counted.
+    // (whose default role is STAFF), so they can't be counted. The owner is
+    // assigned to the stores they create, but doesn't use a seat.
     static async usage(client: Tx, tenantUuid: string, key: LimitKey): Promise<number> {
         switch (key) {
             case "maxStores":
                 return client.store.count({ where: { tenantUuid, active: true, deletedAt: null } });
             case "maxStaff": {
+                const { ownerUuid } = await client.tenant.findUniqueOrThrow({
+                    where: { uuid: tenantUuid },
+                    select: { ownerUuid: true },
+                });
                 const staff = await client.userStore.findMany({
-                    where: { tenantUuid, isActive: true },
+                    where: { tenantUuid, isActive: true, userUuid: { not: ownerUuid } },
                     distinct: ["userUuid"],
                     select: { userUuid: true },
                 });

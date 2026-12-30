@@ -1,4 +1,5 @@
-import { bumpCacheVersion, getCacheVersion } from "../../infrastructure/cache/cacheVersion.ts";
+import prisma from "../../config/prisma.ts";
+import { bumpCacheVersion } from "../../infrastructure/cache/cacheVersion.ts";
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
 import { MetricsService } from "../../infrastructure/observability/MetricsService.ts";
 import { MenuEventService } from "../../events/menu.events.ts";
@@ -48,7 +49,7 @@ export class MenuCacheService {
             MenuSnapshotService.createSnapshot({
                 tenantUuid: input.tenantUuid,
                 storeUuid: input.storeUuid,
-                reason: (input.reason as any) || "MANUAL",
+                reason: input.reason ?? "MANUAL",
                 triggeredBy: input.triggeredBy,
             }).catch((error) => {
                 logWithContext("error", "[MenuCache] Snapshot failed", {

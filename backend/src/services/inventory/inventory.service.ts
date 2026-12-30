@@ -1,9 +1,36 @@
-import { Prisma } from "@prisma/client";
+import { Prisma, type InventoryStatus, type StockUnit } from "@prisma/client";
 import prisma from "../../config/prisma.ts"
 import { eventBus } from "../../events/eventBus.ts";
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
 import { MetricsService } from "../../infrastructure/observability/MetricsService.ts";
+import { AppError } from "../../utils/AppError.ts";
+import { MenuCacheService } from "../menu/menuCache.service.ts";
 import { InventoryOrderService } from "./InventoryOrder.service.ts";
+
+type Tx = Prisma.TransactionClient;
+type ProductScope = { tenantUuid: string; storeUuid: string; productUuid: string };
+
+// What the inventory API shows of an item. No purchase prices: supervisors
+// read these too.
+const STOCK_FIELDS = {
+    uuid: true,
+    productUuid: true,
+    currentStock: true,
+    reservedStock: true,
+    availableStock: true,
+    reorderPoint: true,
+    minStock: true,
+    maxStock: true,
+    unit: true,
+    status: true,
+    lastRestockedAt: true,
+    updatedAt: true,
+} as const satisfies Prisma.InventoryItemSelect;
+
+export function stockView(item: Prisma.InventoryItemGetPayload<{ select: typeof STOCK_FIELDS }>) {
+    const { uuid, productUuid, currentStock, reservedStock, availableStock, reorderPoint, minStock, maxStock, unit, status, lastRestockedAt, updatedAt } = item;
+    return { uuid, productUuid, currentStock, reservedStock, availableStock, reorderPoint, minStock, maxStock, unit, status, lastRestockedAt, updatedAt };
+}
 
 export class InventoryService{
 
@@ -20,7 +47,7 @@ export class InventoryService{
             throw new Error("INVALID_QUANTITY");
         }
 
-        const { updated, alertLowStock } = await prisma.$transaction(async (tx) => {
+        const { updated, alertLowStock, availabilityChanged } = await prisma.$transaction(async (tx) => {
             const inventory = await tx.inventoryItem.findFirst({
                 where: {
                     tenantUuid: input.tenantUuid,
@@ -41,6 +68,7 @@ export class InventoryService{
             // orders have reserved.
             const [row] = await tx.$queryRaw<Array<{
                 currentStock: number;
+                reservedStock: number;
                 reorderPoint: number | null;
             }>>`
                 UPDATE "InventoryItem"
@@ -52,7 +80,7 @@ export class InventoryService{
                 ${input.quantity < 0
                     ? Prisma.sql`AND "currentStock" + ${input.quantity} >= "reservedStock"`
                     : Prisma.empty}
-                RETURNING "currentStock", "reorderPoint"
+                RETURNING "currentStock", "reservedStock", "reorderPoint"
             `;
 
             if (!row) {
@@ -131,8 +159,12 @@ export class InventoryService{
                 where: { uuid: inventory.uuid },
             });
 
-            return { updated, alertLowStock };
+            const inStock = (stock: number) => stock > row.reservedStock;
+            return { updated, alertLowStock, availabilityChanged: inStock(previousStock) !== inStock(newCurrentStock) };
         });
+
+        // The menu says whether a product is in stock, not how it got there
+        if (availabilityChanged) await this.refreshMenu(input, input.adjustedBy);
 
         // After the commit, so a rolled-back adjustment never raises an alert
         if (alertLowStock) {
@@ -261,21 +293,220 @@ export class InventoryService{
         };
     }
  
+    // Tracked products of a store, by name
     static async getStoreInventory(input: {
         tenantUuid: string;
         storeUuid: string;
-        status?: string;
+        status?: InventoryStatus;
+        search?: string;
+        cursor?: string; // uuid of the last item of the previous page
         limit?: number;
     }) {
-        return prisma.inventoryItem.findMany({
+        const limit = input.limit ?? 50;
+        const rows = await prisma.inventoryItem.findMany({
             where: {
                 tenantUuid: input.tenantUuid,
                 storeUuid: input.storeUuid,
-                ...(input.status && { status: input.status as any }),
+                status: input.status,
+                product: {
+                    trackInventory: true,
+                    isDeleted: false,
+                    ...(input.search && {
+                        OR: [
+                            { name: { contains: input.search, mode: "insensitive" } },
+                            { sku: { contains: input.search, mode: "insensitive" } },
+                        ],
+                    }),
+                },
             },
-            include: { product: { select: { name: true, price: true } } },
-            orderBy: { availableStock: "asc" },
-            take: input.limit ?? 100,
+            select: { ...STOCK_FIELDS, product: { select: { name: true, sku: true, imageUrl: true, basePrice: true } } },
+            orderBy: [{ product: { name: "asc" } }, { uuid: "asc" }],
+            ...(input.cursor && { cursor: { uuid: input.cursor }, skip: 1 }),
+            take: limit + 1,
+        });
+        return paged(rows, limit);
+    }
+
+    static async listMovements(input: {
+        tenantUuid: string;
+        storeUuid: string;
+        productUuid?: string;
+        from?: Date;
+        to?: Date;
+        cursor?: string;
+        limit?: number;
+    }) {
+        const limit = input.limit ?? 50;
+        const rows = await prisma.inventoryMovement.findMany({
+            where: {
+                tenantUuid: input.tenantUuid,
+                storeUuid: input.storeUuid,
+                productUuid: input.productUuid,
+                createdAt: { gte: input.from, lt: input.to },
+            },
+            select: {
+                uuid: true,
+                productUuid: true,
+                type: true,
+                quantity: true,
+                previousStock: true,
+                newStock: true,
+                reason: true,
+                referenceType: true,
+                referenceUuid: true,
+                performedBy: true,
+                createdAt: true,
+                inventoryItem: { select: { product: { select: { name: true } } } },
+            },
+            orderBy: [{ createdAt: "desc" }, { uuid: "desc" }],
+            ...(input.cursor && { cursor: { uuid: input.cursor }, skip: 1 }),
+            take: limit + 1,
+        });
+        const { data, nextCursor } = paged(rows, limit);
+        return {
+            data: data.map(({ inventoryItem, ...movement }) => ({ ...movement, productName: inventoryItem.product.name })),
+            nextCursor,
+        };
+    }
+
+    static async assertProductInStore(scope: ProductScope, client: Tx = prisma) {
+        const product = await client.product.findFirst({
+            where: { uuid: scope.productUuid, tenantUuid: scope.tenantUuid, storeUuid: scope.storeUuid, isDeleted: false },
+            select: { uuid: true },
+        });
+        if (!product) throw new AppError(404, "PRODUCT_NOT_FOUND", "Product not found in this store");
+    }
+
+    // Starts tracking a product with its opening stock, or changes the
+    // thresholds of one that has an inventory record
+    static async putItem(input: ProductScope & {
+        openingStock?: number;
+        reorderPoint?: number | null;
+        minStock?: number;
+        maxStock?: number | null;
+        unit?: StockUnit;
+        updatedBy: string;
+    }) {
+        const { tenantUuid, storeUuid, productUuid, openingStock, updatedBy } = input;
+        const thresholds = { reorderPoint: input.reorderPoint, minStock: input.minStock, maxStock: input.maxStock, unit: input.unit };
+        const exists = () => new AppError(409, "INVENTORY_ITEM_EXISTS", "This product already has an inventory record; change its stock with an adjustment");
+
+        const result = await prisma.$transaction(async (tx) => {
+            await this.assertProductInStore(input, tx);
+            const existing = await tx.inventoryItem.findFirst({
+                where: { tenantUuid, storeUuid, productUuid },
+                select: { uuid: true },
+            });
+            if (existing && openingStock !== undefined) throw exists();
+            if (!existing && openingStock === undefined) {
+                throw new AppError(400, "OPENING_STOCK_REQUIRED", "openingStock is required to start tracking a product");
+            }
+
+            const item = existing
+                ? await tx.inventoryItem.update({ where: { uuid: existing.uuid }, data: thresholds, select: { uuid: true } })
+                : await this.createItem(tx, { tenantUuid, storeUuid, productUuid, openingStock: openingStock!, thresholds, createdBy: updatedBy });
+            await InventoryOrderService.refreshStatus(tx, item.uuid);
+
+            return {
+                item: await tx.inventoryItem.findUniqueOrThrow({ where: { uuid: item.uuid }, select: STOCK_FIELDS }),
+                created: !existing,
+            };
+        }).catch((error: unknown) => {
+            // Of two first PUTs at once, the second hits the unique productUuid
+            if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") throw exists();
+            throw error;
+        });
+
+        if (result.created) await this.refreshMenu(input, updatedBy);
+        return result;
+    }
+
+    private static async createItem(tx: Tx, input: ProductScope & {
+        openingStock: number;
+        thresholds: Pick<Prisma.InventoryItemUncheckedCreateInput, "reorderPoint" | "minStock" | "maxStock" | "unit">;
+        createdBy: string;
+    }) {
+        const { tenantUuid, storeUuid, productUuid, openingStock } = input;
+        const item = await tx.inventoryItem.create({
+            data: {
+                tenantUuid, storeUuid, productUuid, ...input.thresholds,
+                currentStock: openingStock,
+                availableStock: openingStock,
+                quantity: openingStock,
+            },
+            select: { uuid: true },
+        });
+        await tx.product.update({ where: { uuid: productUuid, tenantUuid }, data: { trackInventory: true } });
+
+        // So the movements add up to the stock from the first one on
+        if (openingStock > 0) {
+            await tx.inventoryMovement.create({
+                data: {
+                    tenantUuid, storeUuid, productUuid, inventoryItemUuid: item.uuid,
+                    type: "ADJUSTMENT", quantity: openingStock, previousStock: 0, newStock: openingStock,
+                    referenceType: "MANUAL", reason: "Opening stock", performedBy: input.createdBy,
+                },
+            });
+            await tx.inventoryTransaction.create({
+                data: {
+                    tenantUuid, storeUuid, productUuid, inventoryItemUuid: item.uuid,
+                    quantity: openingStock, previousQuantity: 0, newQuantity: openingStock,
+                    reason: "ADJUSTMENT", createdBy: input.createdBy,
+                },
+            });
+        }
+        return item;
+    }
+
+    // Orders stop using the product's stock; the record and its movements stay
+    static async stopTracking(input: ProductScope & { updatedBy: string }) {
+        const item = await prisma.$transaction(async (tx) => {
+            await this.assertProductInStore(input, tx);
+            const item = await this.lockUnreserved(tx, input);
+            if (!item) throw new AppError(404, "INVENTORY_NOT_FOUND", "This product has no inventory record");
+            await tx.product.update({
+                where: { uuid: input.productUuid, tenantUuid: input.tenantUuid },
+                data: { trackInventory: false },
+            });
+            return tx.inventoryItem.findUniqueOrThrow({ where: { uuid: item.uuid }, select: STOCK_FIELDS });
+        });
+        await this.refreshMenu(input, input.updatedBy);
+        return item;
+    }
+
+    // Locks the product's inventory row and refuses while orders hold some of
+    // it. Tracking may only be switched off under this lock.
+    static async lockUnreserved(tx: Tx, scope: { tenantUuid: string; productUuid: string }) {
+        const [item] = await tx.$queryRaw<Array<{ uuid: string; reservedStock: number }>>`
+            SELECT "uuid", "reservedStock" FROM "InventoryItem"
+            WHERE "productUuid" = ${scope.productUuid} AND "tenantUuid" = ${scope.tenantUuid}
+            FOR UPDATE
+        `;
+        if (item && item.reservedStock > 0) {
+            throw new AppError(409, "INVENTORY_RESERVED", "Open orders have reserved this product; finish or cancel them first");
+        }
+        return item;
+    }
+
+    // The menu carries trackInventory and inStock. Its cache expires on its
+    // own, so a failure here must not fail a change that is already saved.
+    private static async refreshMenu(scope: { tenantUuid: string; storeUuid: string }, triggeredBy: string) {
+        await MenuCacheService.invalidate({
+            tenantUuid: scope.tenantUuid,
+            storeUuid: scope.storeUuid,
+            reason: "AVAILABILITY_CHANGE",
+            triggeredBy,
+        }).catch((error: Error) => {
+            logWithContext("warn", "[Inventory] Menu cache invalidation failed", {
+                storeUuid: scope.storeUuid,
+                error: error.message,
+            });
         });
     }
+}
+
+// Rows are fetched one past the limit to see whether there is a next page
+function paged<T extends { uuid: string }>(rows: T[], limit: number) {
+    const data = rows.slice(0, limit);
+    return { data, nextCursor: rows.length > limit ? data[data.length - 1].uuid : null };
 }

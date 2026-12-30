@@ -20,6 +20,8 @@ import { PayrollExportController } from "../../controllers/staff/PayrollExport.c
 import { LaborCostTrackingController } from "../../controllers/staff/LaborCostTracking.controller.ts";
 import { BreakEnforcementController } from "../../controllers/staff/BreakEnforcement.controller.ts";
 import { rateLimitByIP } from "../../middlewares/menu/Ratelimitbyip.middleware.ts";
+import { validateZod } from "../../middlewares/validateZod.ts";
+import { updateStaffSchema } from "../../validators/staff.validator.ts";
 
 const router = express.Router();
  
@@ -44,7 +46,7 @@ router.post(
  
 router.get("/store/:storeUuid", checkPermission("staff.read"), StaffManagementController.getStoreStaff );
  
-router.patch("/:userUuid", checkPermission("staff.update"), StaffManagementController.updateStaff );
+router.patch("/:userUuid", checkPermission("staff.update"), validateZod(updateStaffSchema), StaffManagementController.updateStaff );
  
 router.post(
   "/:userUuid/store-access",

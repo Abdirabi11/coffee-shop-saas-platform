@@ -46,7 +46,7 @@ export class PaymentService{
     tenantUuid: string;      // req.tenant.uuid
     tenantUserUuid: string;  // req.tenantUser.uuid
     orderUuid: string;
-    provider: "STRIPE" | "WALLET" | "EVC_PLUS";
+    provider: "STRIPE" | "EVC_PLUS";
   }) {
     const traceUuid = `pay_${Date.now()}`;
 
@@ -471,7 +471,7 @@ export class PaymentService{
         break;
 
       case "ORDER_NOT_PAYABLE":
-        await this.requestAutoRefund(payment.orderUuid, result.previousOrderStatus);
+        await this.requestAutoRefund(payment, result.previousOrderStatus);
         break;
     }
 
@@ -482,9 +482,11 @@ export class PaymentService{
   // cancelled or expired while the customer was paying). The refund is only
   // requested here; RefundProcessorJob sends it to the provider, so there is
   // a single path that talks to the provider for refunds.
-  private static async requestAutoRefund(orderUuid: string, orderStatus: OrderStatus) {
+  private static async requestAutoRefund(payment: { orderUuid: string; tenantUuid: string }, orderStatus: OrderStatus) {
+    const { orderUuid, tenantUuid } = payment;
     try {
       const refund = await RefundService.requestRefund({
+        tenantUuid,
         orderUuid,
         reason: `AUTO_REFUND: order was ${orderStatus} when payment was captured`,
         requestedBy: "SYSTEM",

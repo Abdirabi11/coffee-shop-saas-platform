@@ -1,21 +1,35 @@
-import "dotenv/config";  
+import crypto from "node:crypto";
 import jwt from "jsonwebtoken";
-import type { RefreshTokenPayload, AccessTokenPayload } from "../types/auth.types.ts";
+import { env } from "../config/env.ts";
+import type { AccessTokenPayload, ClientType, RefreshTokenPayload } from "../types/auth.types.ts";
 
 
-const ACCESS_TOKEN_SECRET = process.env.ACCESS_TOKEN_SECRET!;
-const REFRESH_TOKEN_SECRET = process.env.REFRESH_TOKEN_SECRET!;
+const { ACCESS_TOKEN_SECRET, REFRESH_TOKEN_SECRET } = env;
+
+const DAY_SECONDS = 24 * 60 * 60;
+
+// The one refresh token lifetime: JWT exp, RefreshToken and Session expiresAt
+// and the cookie's maxAge all come from here
+export const REFRESH_TTL_SECONDS: Record<ClientType, number> = {
+    web: 7 * DAY_SECONDS,
+    native: 30 * DAY_SECONDS,
+};
   
 export const signAccessToken = (payload: AccessTokenPayload) => {
     return jwt.sign(payload, ACCESS_TOKEN_SECRET, {
         expiresIn: "15m",
     });
 };
-  
-export const signRefreshToken = (payload: RefreshTokenPayload) => {
-    return jwt.sign(payload, REFRESH_TOKEN_SECRET, {
-        expiresIn: "7d",
-    });
+
+// What the database stores instead of the token
+export const hashRefreshToken = (token: string) => crypto.createHash("sha256").update(token).digest("hex");
+
+export const signRefreshToken = (payload: Pick<RefreshTokenPayload, "userUuid" | "tokenVersion">, clientType: ClientType) => {
+    // Whole seconds, as in the JWT, so expiresAt equals exp exactly
+    const exp = Math.floor(Date.now() / 1000) + REFRESH_TTL_SECONDS[clientType];
+    // jti: without it, two tokens signed in the same second are identical
+    const token = jwt.sign({ ...payload, jti: crypto.randomUUID(), exp }, REFRESH_TOKEN_SECRET);
+    return { token, tokenHash: hashRefreshToken(token), expiresAt: new Date(exp * 1000) };
 };
   
 export const verifyAccessToken = (token: string): AccessTokenPayload => {

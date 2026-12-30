@@ -93,8 +93,8 @@ export class OrderCommandService {
             userUuid: tenantUser.user.uuid,
         });
 
-        // Get menu snapshot for price dispute protection
-        const menuSnapshot = await MenuSnapshotService.getCurrentSnapshot(storeUuid);
+        // Which menu it was sold from, for price disputes
+        const menuVersion = await MenuSnapshotService.versionForOrder({ tenantUuid, storeUuid });
 
         const pricing = await OrderPricingService.resolveItems(
             tenantUuid,
@@ -150,8 +150,7 @@ export class OrderCommandService {
                         totalAmount: pricing.totalAmount,
                         appliedPromos: pricing.appliedPromos,
                         taxBreakdown: pricing.taxBreakdown,
-                        menuSnapshotUuid: menuSnapshot?.uuid,
-                        menuVersion: menuSnapshot?.version ?? 1,
+                        ...menuVersion,
                         pricingSnapshot: {
                             items: pricing.items,
                             calculations: {

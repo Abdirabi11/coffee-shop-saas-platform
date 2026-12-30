@@ -1,7 +1,5 @@
-import dotenv from "dotenv";
-
-dotenv.config();  
-
+// First: checks the environment before any other module reads it
+import { env } from "./config/env.ts";
 import express from "express";
 import cors from "cors";
 import cookieParser from "cookie-parser";
@@ -13,8 +11,10 @@ import invitationRoutes from "./routes/tenant/invitation.routes.ts";
 import storeRoutes from "./routes/store/store.routes.ts"
 import menuRoutes from "./routes/menu/menu.routes.ts"
 import menuAdminRoutes from "./routes/menu/menuAdmin.routes.ts";
+import inventoryRoutes from "./routes/inventory/inventory.routes.ts";
 import staffRoutes from "./routes/staff/staff.routes.ts";
 import orderRoutes from "./routes/order/order.routes.ts"
+import kitchenRoutes from "./routes/kitchen/kitchen.routes.ts";
 import paymentRoutes from "./routes/payment/Payment.routes.ts";
 import cashierPaymentRoutes from "./routes/payment/CashierPayment.routes.ts";
 import financialRoutes from "./routes/payment/Financial.routes.ts";
@@ -32,7 +32,7 @@ import publicCategoryRoutes from "./routes/public/category.routes.ts";
 import { startScheduler } from "./jobs/scheduler.ts"
 import { MetricsService } from "./infrastructure/observability/MetricsService.ts";
 import { compressionMiddleware } from "./middlewares/compression.middleware.ts";
-import { corsMiddleware } from "./middlewares/cors.middleware.ts";
+import { errorEnvelope } from "./middlewares/errorEnvelope.middleware.ts";
 import { securityHeadersMiddleware } from "./middlewares/securityHeaders.middleware.ts";
 import { requestIdMiddleware } from "./middlewares/requestId.middleware.ts";
 import { traceContext } from "./middlewares/traceContext.ts";
@@ -51,7 +51,7 @@ import { trustProxyHops } from "./utils/clientIp.ts";
 
 
 const app = express();
-const PORT: number = Number(process.env.PORT) || 5004;
+const PORT = env.PORT;
 
 // Number of reverse proxies in front of the app, so req.ip is the real
 // client (see utils/clientIp.ts). Default 0, no proxy: the TCP peer, with
@@ -62,12 +62,34 @@ const TRUST_PROXY_HOPS = trustProxyHops();
 app.set("trust proxy", TRUST_PROXY_HOPS);
 console.log(`🌐 trust proxy: ${TRUST_PROXY_HOPS} hop(s)`);
 
+// First, so every error below it gets the envelope, and with it the request
+// id, body-parser errors included
+app.use(errorEnvelope);
+app.use(requestIdMiddleware);
+
 app.use(helmet());
 app.use(securityHeadersMiddleware);
 
+// The only CORS middleware. Socket.IO uses the same origins.
 app.use(cors({
-  origin: process.env.CORS_ORIGIN || true,
+  origin: env.CORS_ORIGINS,
   credentials: true,
+  maxAge: 86400,
+  // docs/plan/ARCHITECTURE.md §5.1
+  allowedHeaders: [
+    "Content-Type",
+    "Authorization",
+    "x-tenant-uuid",
+    "x-tenant-id", // /api/public/categories, until it takes x-tenant-uuid
+    "x-client-type",
+    "x-device-id",
+    "x-fingerprint",
+    "Idempotency-Key",
+    "x-terminal-uuid",
+    "x-terminal-secret",
+    "x-request-id",
+  ],
+  exposedHeaders: ["ETag", "Retry-After", "X-RateLimit-Limit", "X-RateLimit-Remaining", "X-Request-Id", "Date"],
 }));
 
 app.use(compressionMiddleware);
@@ -83,7 +105,6 @@ app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true, limit: "10mb" }));
 app.use(cookieParser());
 
-app.use(requestIdMiddleware);
 app.use(traceContext);
 app.use(responseTimeMiddleware);
 
@@ -92,9 +113,6 @@ app.use(sanitizeInput);
 app.use(maintenanceGuard);
  
 app.use(deviceFingerprintMiddleware);
-
-//SECURITY & INFRASTRUCTURE
-app.use(corsMiddleware);
 
 // AUTHENTICATED ROUTES
 // app.use("/api", [
@@ -114,8 +132,10 @@ app.use("/api/tenant", tenantRoutes);
 app.use("/api/invitations", invitationRoutes);
 app.use("/api/menu", menuRoutes);
 app.use("/api/admin/menu", menuAdminRoutes);
+app.use("/api/inventory", inventoryRoutes);
 app.use("/api/staff", staffRoutes);
 app.use("/api/order", orderRoutes);
+app.use("/api/kitchen", kitchenRoutes);
 app.use("/api/payments", paymentRoutes);
 app.use("/api/cashier", cashierPaymentRoutes);
 app.use("/api/financial", financialRoutes);
@@ -146,7 +166,8 @@ app.use(notFoundHandler);
 app.use(errorHandler);
 
 
-startScheduler();
+if (env.RUN_JOBS) startScheduler();
+else console.log("⏸️  Scheduled jobs are off in this process (RUN_JOBS=false)");
 MetricsService.initialize();
  
 const httpServer = createServer(app);
@@ -155,5 +176,5 @@ const dashboardSocket = new DashboardSocket(httpServer);
 httpServer.listen(PORT, () => {
   console.log(`☕ Coffee API running on port ${PORT}`);
   console.log(`🔌 WebSocket ready`);
-  console.log(`🕒 Cron scheduler active`);
+  if (env.RUN_JOBS) console.log(`🕒 Cron scheduler active`);
 });

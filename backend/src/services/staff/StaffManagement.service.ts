@@ -1,3 +1,4 @@
+import type { EmploymentStatus, StoreRole } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
 import prisma from "../../config/prisma.ts"
@@ -7,6 +8,8 @@ import { MetricsService } from "../../infrastructure/observability/MetricsServic
 import { PlanLimitService } from "../billing/PlanLimit.service.ts";
 import { AccessRevocationService } from "./AccessRevocation.service.ts";
 import { StoreStatusService } from "../store/StoreStatus.service.ts";
+import { AppError } from "../../utils/AppError.ts";
+import { posFlagsForRole } from "../../domain/auth/posFlags.ts";
 
 export class StaffManagementService {
   
@@ -87,14 +90,15 @@ export class StaffManagementService {
                 // Create store assignments
                 for (const storeUuid of input.storeUuids) {
                     const isPrimary = storeUuid === input.storeUuids[0]; // First is primary
-                    const storeRole = input.storeRoles[storeUuid] || "CASHIER";
+                    const storeRole = (input.storeRoles[storeUuid] || "CASHIER") as StoreRole;
 
                     await tx.userStore.create({
                         data: {
                             userUuid: user.uuid,
                             storeUuid,
                             tenantUuid: input.tenantUuid,
-                            role: storeRole as any,
+                            role: storeRole,
+                            ...posFlagsForRole(storeRole),
                             isPrimary,
                             isActive: true,
                             startDate: new Date(),
@@ -140,6 +144,13 @@ export class StaffManagementService {
         phoneNumber?: string;
         employmentStatus?: string;
         certifications?: any;
+        // Flags on their assignment at one store
+        storeAccess?: {
+            storeUuid: string;
+            canAccessPOS?: boolean;
+            canOpenDrawer?: boolean;
+            canCloseDrawer?: boolean;
+        };
     }) {
         // Phone and email are login identifiers: never edit a user outside
         // the caller's tenant (the controller also enforces rank)
@@ -149,32 +160,52 @@ export class StaffManagementService {
         });
         if (!member) throw new Error("STAFF_NOT_FOUND");
 
-        const user = await prisma.user.update({
-            where: { uuid: input.userUuid },
-            select: {
-                uuid: true,
-                firstName: true,
-                lastName: true,
-                email: true,
-                phoneNumber: true,
-                employmentStatus: true,
-                certifications: true,
-                updatedAt: true,
-            },
-            data: {
-                firstName: input.firstName,
-                lastName: input.lastName,
-                email: input.email,
-                phoneNumber: input.phoneNumber,
-                employmentStatus: input.employmentStatus as any,
-                certifications: input.certifications,
-            },
+        // Together, so a missing assignment doesn't leave half the edit applied
+        const result = await prisma.$transaction(async (tx) => {
+            let storeAccess;
+            if (input.storeAccess) {
+                const { storeUuid, ...flags } = input.storeAccess;
+                [storeAccess] = await tx.userStore.updateManyAndReturn({
+                    where: { userUuid: input.userUuid, storeUuid, tenantUuid: input.tenantUuid, isActive: true },
+                    data: flags,
+                    select: { storeUuid: true, role: true, canAccessPOS: true, canOpenDrawer: true, canCloseDrawer: true },
+                });
+                if (!storeAccess) {
+                    throw new AppError(404, "STORE_ACCESS_NOT_FOUND", "This person isn't assigned to that store");
+                }
+            }
+
+            const user = await tx.user.update({
+                where: { uuid: input.userUuid },
+                select: {
+                    uuid: true,
+                    firstName: true,
+                    lastName: true,
+                    email: true,
+                    phoneNumber: true,
+                    employmentStatus: true,
+                    certifications: true,
+                    updatedAt: true,
+                },
+                data: {
+                    firstName: input.firstName,
+                    lastName: input.lastName,
+                    email: input.email,
+                    phoneNumber: input.phoneNumber,
+                    employmentStatus: input.employmentStatus as EmploymentStatus | undefined,
+                    certifications: input.certifications,
+                },
+            });
+
+            return { user, storeAccess };
         });
 
         // Invalidate cache
         await invalidateCache(`staff:user:${input.userUuid}`);
+        // getStoreStaff keys end in :true / :false, so only the prefix form clears them
+        if (input.storeAccess) await invalidateCache(`staff:store:${input.storeAccess.storeUuid}:*`);
 
-        return user;
+        return result;
     }
 
     //Grant store access to staff member
@@ -209,11 +240,13 @@ export class StaffManagementService {
                 await PlanLimitService.assertCanAdd(tx, input.tenantUuid, "maxStaff");
             }
 
+            const posFlags = posFlagsForRole(input.role as StoreRole);
+
             // Reactivate if inactive
             if (existing) {
                 return tx.userStore.update({
                     where: { uuid: existing.uuid },
-                    data: { isActive: true, role: input.role as any },
+                    data: { isActive: true, role: input.role as StoreRole, ...posFlags },
                 });
             }
 
@@ -222,7 +255,8 @@ export class StaffManagementService {
                     userUuid: input.userUuid,
                     storeUuid: input.storeUuid,
                     tenantUuid: input.tenantUuid,
-                    role: input.role as any,
+                    role: input.role as StoreRole,
+                    ...posFlags,
                     isPrimary: input.isPrimary || false,
                     isActive: true,
                     startDate: new Date(),
@@ -294,7 +328,8 @@ export class StaffManagementService {
                 },
             },
             data: {
-                role: input.newRole as any,
+                role: input.newRole as StoreRole,
+                ...posFlagsForRole(input.newRole as StoreRole),
             },
         });
 
@@ -345,7 +380,11 @@ export class StaffManagementService {
                 where: { uuid: existingAccess.uuid },
                 data: {
                     isPrimary: true,
-                    role: (input.newRole as any) || existingAccess.role,
+                    // Without a new role, flags set by hand stay
+                    ...(input.newRole && {
+                        role: input.newRole as StoreRole,
+                        ...posFlagsForRole(input.newRole as StoreRole),
+                    }),
                     transferredFrom: input.fromStoreUuid,
                     transferDate: new Date(),
                     transferReason: input.reason,
@@ -353,12 +392,14 @@ export class StaffManagementService {
             });
         } else {
             // Create new access
+            const role = (input.newRole || "CASHIER") as StoreRole;
             await prisma.userStore.create({
                 data: {
                     userUuid: input.userUuid,
                     storeUuid: input.toStoreUuid,
                     tenantUuid: input.tenantUuid,
-                    role: (input.newRole as any) || "CASHIER",
+                    role,
+                    ...posFlagsForRole(role),
                     isPrimary: true,
                     isActive: true,
                     startDate: new Date(),

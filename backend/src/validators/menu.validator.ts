@@ -1,4 +1,105 @@
 import Joi from "joi";
+import { z } from "zod";
+import { IMAGE_FORMATS, MAX_IMAGE_BYTES, type ImageContentType } from "../services/media/ImageUpload.service.ts";
+
+// ── Admin: categories and products (Zod) ────────────────────────────────────
+
+const uuid = z.string().uuid();
+const count = z.number().int().min(0);
+// Where the image may live is checked by UploadController.requireOwnImage
+const imageUrl = z.string().url().max(2000).nullish();
+
+// These come from the path or the session. Refused rather than dropped, so a
+// client that tries to move a record learns that it didn't.
+const fixed = z.undefined({ error: "cannot be changed" }).optional();
+const identity = { uuid: fixed, tenantUuid: fixed, storeUuid: fixed };
+
+export const createCategorySchema = z.object({
+    storeUuid: uuid,
+    name: z.string().min(1).max(100),
+    slug: z.string().min(1).max(120).optional(),
+    description: z.string().max(500).nullish(),
+    imageUrl,
+    order: count.default(0),
+    isActive: z.boolean().default(true),
+    availableDays: z.array(z.enum(["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"])).optional(),
+    timeSlots: z.array(z.object({
+        start: z.string().regex(/^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$/).optional(),
+        end: z.string().regex(/^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$/).optional(),
+    })).optional(),
+});
+
+export const updateCategorySchema = z.object({
+    ...identity,
+    name: z.string().min(1).max(100).optional(),
+    description: z.string().max(500).nullish(),
+    imageUrl,
+    order: count.optional(),
+    isActive: z.boolean().optional(),
+    isAvailable: z.boolean().optional(),
+    availableDays: z.array(z.string().min(1)).optional(),
+    timeSlots: z.array(z.record(z.string(), z.json())).optional(),
+});
+
+export const createProductSchema = z.object({
+    storeUuid: uuid,
+    categoryUuid: uuid,
+    name: z.string().min(1).max(100),
+    description: z.string().max(1000).nullish(),
+    imageUrl,
+    basePrice: count,
+    sku: z.string().min(1).max(50).nullish(),
+    trackInventory: z.boolean().default(false),
+    currentStock: count.optional(),
+    lowStockThreshold: count.optional(),
+    isActive: z.boolean().default(true),
+    isFeatured: z.boolean().default(false),
+    tags: z.array(z.string().min(1)).optional(),
+    calories: count.optional(),
+    preparationTime: count.optional(),
+});
+
+export const updateProductSchema = z.object({
+    ...identity,
+    categoryUuid: uuid.optional(),
+    name: z.string().min(1).max(100).optional(),
+    description: z.string().max(1000).nullish(),
+    imageUrl,
+    basePrice: count.optional(),
+    sku: z.string().min(1).max(50).nullish(),
+    trackInventory: z.boolean().optional(),
+    currentStock: count.optional(),
+    lowStockThreshold: count.optional(),
+    isActive: z.boolean().optional(),
+    isAvailable: z.boolean().optional(),
+    isFeatured: z.boolean().optional(),
+    tags: z.array(z.string().min(1)).optional(),
+    calories: count.optional(),
+    preparationTime: count.optional(),
+    order: count.optional(),
+});
+
+export const bulkUpdatePricesSchema = z.object({
+    storeUuid: uuid,
+    updates: z.array(z.object({ productUuid: uuid, newPrice: count })).min(1).max(100),
+    reason: z.string().min(1).max(200).optional(),
+});
+
+export const bulkUpdateAvailabilitySchema = z.object({
+    storeUuid: uuid,
+    productUuids: z.array(uuid).min(1).max(100),
+    isAvailable: z.boolean(),
+    reason: z.string().min(1).max(200).optional(),
+});
+
+export const uploadSignatureSchema = z.object({
+    storeUuid: uuid,
+    kind: z.enum(["product", "category"]),
+    contentType: z.enum(Object.keys(IMAGE_FORMATS) as ImageContentType[]),
+    bytes: z.number().int().min(1).max(MAX_IMAGE_BYTES),
+});
+
+// ── Everything else (Joi, legacy) ───────────────────────────────────────────
 
 export class MenuValidators {
 
@@ -103,89 +204,6 @@ export class MenuValidators {
         return value;
     });
 
-    // ADMIN - CATEGORY
-    static createCategory = Joi.object({
-        storeUuid: Joi.string().uuid().required(),
-        name: Joi.string().min(1).max(100).required(),
-        slug: Joi.string().min(1).max(120).optional(),
-        description: Joi.string().max(500).optional().allow(null),
-        imageUrl: Joi.string().uri().optional().allow(null),
-        order: Joi.number().integer().min(0).default(0),
-        isActive: Joi.boolean().default(true),
-        availableDays: Joi.array()
-        .items(
-            Joi.string().valid(
-            "MONDAY",
-            "TUESDAY",
-            "WEDNESDAY",
-            "THURSDAY",
-            "FRIDAY",
-            "SATURDAY",
-            "SUNDAY"
-            )
-        )
-        .optional(),
-        timeSlots: Joi.array()
-        .items(
-            Joi.object({
-            start: Joi.string().pattern(/^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$/),
-            end: Joi.string().pattern(/^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$/),
-            })
-        )
-        .optional(),
-    });
-
-    static updateCategory = Joi.object({
-        name: Joi.string().min(1).max(100).optional(),
-        description: Joi.string().max(500).optional().allow(null),
-        imageUrl: Joi.string().uri().optional().allow(null),
-        order: Joi.number().integer().min(0).optional(),
-        isActive: Joi.boolean().optional(),
-        isAvailable: Joi.boolean().optional(),
-        availableDays: Joi.array()
-            .items(Joi.string())
-            .optional(),
-        timeSlots: Joi.array().items(Joi.object()).optional(),
-    });
-
-    // ADMIN - PRODUCT
-    static createProduct = Joi.object({
-        storeUuid: Joi.string().uuid().required(),
-        categoryUuid: Joi.string().uuid().required(),
-        name: Joi.string().min(1).max(100).required(),
-        description: Joi.string().max(1000).optional().allow(null),
-        imageUrl: Joi.string().uri().optional().allow(null),
-        basePrice: Joi.number().integer().min(0).required(),
-        sku: Joi.string().max(50).optional().allow(null),
-        trackInventory: Joi.boolean().default(false),
-        currentStock: Joi.number().integer().min(0).optional(),
-        lowStockThreshold: Joi.number().integer().min(0).optional(),
-        isActive: Joi.boolean().default(true),
-        isFeatured: Joi.boolean().default(false),
-        tags: Joi.array().items(Joi.string()).optional(),
-        calories: Joi.number().integer().min(0).optional(),
-        preparationTime: Joi.number().integer().min(0).optional(),
-    });
-
-    static updateProduct = Joi.object({
-        categoryUuid: Joi.string().uuid().optional(),
-        name: Joi.string().min(1).max(100).optional(),
-        description: Joi.string().max(1000).optional().allow(null),
-        imageUrl: Joi.string().uri().optional().allow(null),
-        basePrice: Joi.number().integer().min(0).optional(),
-        sku: Joi.string().max(50).optional().allow(null),
-        trackInventory: Joi.boolean().optional(),
-        currentStock: Joi.number().integer().min(0).optional(),
-        lowStockThreshold: Joi.number().integer().min(0).optional(),
-        isActive: Joi.boolean().optional(),
-        isAvailable: Joi.boolean().optional(),
-        isFeatured: Joi.boolean().optional(),
-        tags: Joi.array().items(Joi.string()).optional(),
-        calories: Joi.number().integer().min(0).optional(),
-        preparationTime: Joi.number().integer().min(0).optional(),
-        order: Joi.number().integer().min(0).optional(),
-    });
-
     // ADMIN - OPTION GROUP
     static createOptionGroup = Joi.object({
         storeUuid: Joi.string().uuid().required(),
@@ -208,31 +226,4 @@ export class MenuValidators {
     });
 
     // Option group updates and options: validators/menuAdmin.validator.ts (Zod)
-
-    // BULK OPERATIONS
-    static bulkUpdatePrices = Joi.object({
-        storeUuid: Joi.string().uuid().required(),
-        updates: Joi.array()
-            .items(
-                Joi.object({
-                productUuid: Joi.string().uuid().required(),
-                newPrice: Joi.number().integer().min(0).required(),
-                })
-            )
-            .min(1)
-            .max(100)
-            .required(),
-        reason: Joi.string().max(200).optional(),
-    });
-
-    static bulkUpdateAvailability = Joi.object({
-        storeUuid: Joi.string().uuid().required(),
-        productUuids: Joi.array()
-            .items(Joi.string().uuid())
-            .min(1)
-            .max(100)
-            .required(),
-        isAvailable: Joi.boolean().required(),
-        reason: Joi.string().max(200).optional(),
-    });
 }

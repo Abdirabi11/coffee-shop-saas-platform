@@ -2,6 +2,17 @@ import express from "express"
 import { loginRateLimit, otpRateLimit, passwordChangeRateLimit, passwordResetRateLimit, tokenRotateRateLimit } from "../../middlewares/AuthRateLimit.middleware.ts";
 import { AuthController } from "../../controllers/auth/Auth.controller.ts";
 import { authenticate } from "../../middlewares/auth.middleware.ts";
+import { validateZod } from "../../middlewares/validateZod.ts";
+import {
+    changePasswordSchema,
+    loginWithPasswordSchema,
+    refreshTokenSchema,
+    requestLoginOtpSchema,
+    requestSignupOtpSchema,
+    verify2FASchema,
+    verifyLoginOtpSchema,
+    verifySignupSchema,
+} from "../../validators/auth.validator.ts";
 
 
 const router = express.Router();
@@ -9,17 +20,17 @@ const router = express.Router();
 // ── Auth Flows (public) ──────────────────────────────────────────────────────
  
 // Signup
-router.post("/auth/signup/request-otp", loginRateLimit, AuthController.requestSignupOtp);
-router.post("/auth/signup/verify", otpRateLimit, AuthController.verifySignup);
+router.post("/auth/signup/request-otp", loginRateLimit, validateZod(requestSignupOtpSchema), AuthController.requestSignupOtp);
+router.post("/auth/signup/verify", otpRateLimit, validateZod(verifySignupSchema), AuthController.verifySignup);
  
 // Login (OTP)
-router.post("/auth/login/request-otp", loginRateLimit, AuthController.requestLoginOtp);
-router.post("/auth/login/verify", otpRateLimit, AuthController.verifyLoginOtp);
+router.post("/auth/login/request-otp", loginRateLimit, validateZod(requestLoginOtpSchema), AuthController.requestLoginOtp);
+router.post("/auth/login/verify", otpRateLimit, validateZod(verifyLoginOtpSchema), AuthController.verifyLoginOtp);
  
 // Login (Password — Admin/SuperAdmin only)
-router.post("/auth/login/password", loginRateLimit, AuthController.loginWithPassword);
+router.post("/auth/login/password", loginRateLimit, validateZod(loginWithPasswordSchema), AuthController.loginWithPassword);
 
-router.post("/auth/logout", AuthController.logout);
+router.post("/auth/logout", validateZod(refreshTokenSchema), AuthController.logout);
 router.post("/auth/logout/all", authenticate, AuthController.logoutAll);
 
 router.get( "/auth/me", authenticate, AuthController.me);
@@ -28,14 +39,14 @@ router.get( "/auth/email/verify", AuthController.verifyEmail);
 router.post("/auth/email/send-verification", authenticate, AuthController.sendEmailVerification);
 router.post("/auth/email/resend", authenticate, AuthController.resendEmailVerification); 
 
-router.post("/auth/token/rotate", tokenRotateRateLimit, AuthController.rotateToken);
+router.post("/auth/token/rotate", tokenRotateRateLimit, validateZod(refreshTokenSchema), AuthController.rotateToken);
 
 router.get( "/auth/sessions", authenticate, AuthController.listSessions);
 router.post("/auth/sessions/:uuid/revoke", authenticate, AuthController.revokeSession);
 
 // Login (2FA — after primary auth returns tempToken)
 router.post("/auth/2fa/setup", authenticate, AuthController.setup2FA);
-router.post("/auth/login/2fa", otpRateLimit, AuthController.verify2FA);
+router.post("/auth/login/2fa", otpRateLimit, validateZod(verify2FASchema), AuthController.verify2FA);
 router.post("/auth/2fa/enable", authenticate, AuthController.enable2FA);
  
 // Login (Biometric — mobile)
@@ -47,7 +58,7 @@ router.post("/auth/login/apple", AuthController.loginWithApple);
 
 // Public — token in query
 
-router.post("/auth/password/change", authenticate, passwordChangeRateLimit, AuthController.changePassword);
+router.post("/auth/password/change", authenticate, passwordChangeRateLimit, validateZod(changePasswordSchema), AuthController.changePassword);
 router.post("/auth/password/forgot", passwordResetRateLimit, AuthController.forgotPassword);
 router.post("/auth/password/reset", passwordResetRateLimit, AuthController.resetPassword);
 

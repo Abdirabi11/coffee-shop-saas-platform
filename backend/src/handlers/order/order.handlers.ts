@@ -133,6 +133,7 @@ EventBus.on("ORDER_CANCELLED_AFTER_PAYMENT", async (payload) => {
     try {
         // Request refund
         await RefundService.requestRefund({
+            tenantUuid: payload.tenantUuid,
             orderUuid: payload.orderUuid,
             amount: payload.amount,
             reason: payload.reason,

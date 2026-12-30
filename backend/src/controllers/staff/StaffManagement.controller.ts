@@ -4,6 +4,8 @@ import { StaffManagementService } from "../../services/staff/StaffManagement.ser
 import { PermissionManagementService } from "../../services/staff/PermissionManagement.service.ts";
 import prisma from "../../config/prisma.ts";
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
+import { storeFromRequest } from "../../middlewares/auth.middleware.ts";
+import { AppError } from "../../utils/AppError.ts";
 import {
     RoleAssignmentError,
     assertCanAssignStoreRole,
@@ -190,6 +192,8 @@ export class StaffManagementController {
     }
 
     //PATCH /api/staff/:userUuid
+    // Body: updateStaffSchema. canAccessPOS, canOpenDrawer and canCloseDrawer
+    // change the person's assignment at the store the request names.
     static async updateStaff(req: Request, res: Response) {
         try {
             const { userUuid } = req.params;
@@ -200,13 +204,35 @@ export class StaffManagementController {
                 phoneNumber,
                 employmentStatus,
                 certifications,
+                canAccessPOS,
+                canOpenDrawer,
+                canCloseDrawer,
             } = req.body;
 
-            // Phone and email are login identifiers: only for members of this
-            // tenant who rank below the caller
-            await assertCanModifyStaffMember(req, await findTenantMember(req, { userUuid }));
+            const target = await findTenantMember(req, { userUuid });
+            const flags = { canAccessPOS, canOpenDrawer, canCloseDrawer };
+            const editsFlags = Object.values(flags).some((v) => v !== undefined);
+            const editsProfile = [firstName, lastName, email, phoneNumber, employmentStatus, certifications]
+                .some((v) => v !== undefined);
 
-            const user = await StaffManagementService.updateStaff({
+            // Flags concern one store, so ranking above the target there is
+            // enough. The store is the one checkPermission verified; super
+            // admins skip that check, so it is verified again here.
+            let storeAccess;
+            if (editsFlags) {
+                const storeUuid = req.store?.uuid ?? (await storeFromRequest(req));
+                await assertStoreInTenant(req, storeUuid);
+                await assertCanModifyStoreMember(req, target, storeUuid!);
+                storeAccess = { storeUuid: storeUuid!, ...flags };
+            }
+
+            // Phone and email are login identifiers: only for members of this
+            // tenant who rank below the caller at every store they work at
+            if (editsProfile || !editsFlags) {
+                await assertCanModifyStaffMember(req, target);
+            }
+
+            const result = await StaffManagementService.updateStaff({
                 tenantUuid: req.tenant!.uuid,
                 userUuid,
                 firstName,
@@ -215,14 +241,16 @@ export class StaffManagementController {
                 phoneNumber,
                 employmentStatus,
                 certifications,
+                storeAccess,
             });
 
             return res.status(200).json({
                 success: true,
-                user,
+                ...result,
             });
 
         } catch (error: any) {
+            if (error instanceof AppError) throw error;
             if (error instanceof RoleAssignmentError) {
                 return res.status(error.status).json({ error: error.code });
             }

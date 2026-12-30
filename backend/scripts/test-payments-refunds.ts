@@ -259,6 +259,7 @@ async function refundApprovals(ctx: Ctx) {
     };
     const request = async () =>
         RefundService.requestRefund({
+            tenantUuid: ctx.tenant.uuid,
             orderUuid: (await paidOrder()).uuid,
             reason: "Drink was wrong",
             requestedBy: ctx.mgr.user.uuid,

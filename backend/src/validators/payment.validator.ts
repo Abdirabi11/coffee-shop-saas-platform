@@ -1,3 +1,4 @@
+import { RefundStatus } from "@prisma/client";
 import { z } from "zod";
  
 // ── Cashier Payment ─────────────────────────────────────────────────────────
@@ -47,14 +48,31 @@ export const closeDrawerSchema = z.object({
 
 export const startPaymentSchema = z.object({
     orderUuid: z.string().uuid(),
-    provider: z.enum(["STRIPE", "WALLET", "EVC_PLUS"]),
+    provider: z.enum(["STRIPE", "EVC_PLUS"]), // the ones PaymentProviderAdapter has
 });
  
 export const refundRequestSchema = z.object({
     orderUuid: z.string().uuid(),
-    amount: z.number().positive().optional(), // Optional — defaults to full refund
-    reason: z.string().min(5, "Reason must be at least 5 characters"),
+    amount: z.number().int().positive().optional(), // Minor units; omitted: everything left
+    reason: z.string().trim().min(5, "Reason must be at least 5 characters").max(500),
 });
+
+export const refundRejectSchema = z.object({
+    reason: z.string().trim().min(5, "Reason must be at least 5 characters").max(500),
+});
+
+export const listRefundsSchema = z
+    .object({
+        storeUuid: z.string().uuid().optional(),
+        status: z.nativeEnum(RefundStatus).optional(),
+        orderUuid: z.string().uuid().optional(),
+        // Store-local calendar days, both included
+        from: z.iso.date().optional(),
+        to: z.iso.date().optional(),
+        cursor: z.string().uuid().optional(),
+        limit: z.coerce.number().int().min(1).max(100).default(50),
+    })
+    .refine((v) => !v.from || !v.to || v.from <= v.to, { message: "from must not be after to", path: ["from"] });
  
 export const adminOverrideSchema = z.object({
     targetState: z.enum(["PAID", "FAILED", "CANCELLED", "REFUNDED"]),

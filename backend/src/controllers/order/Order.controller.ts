@@ -6,9 +6,14 @@ import { OrderCommandService } from "../../services/order/OrderCommand.service.t
 import { OrderCancellationService } from "../../services/order/OrderCancellation.service.ts";
 import { OrderModificationService } from "../../services/order/OrderModification.service.ts";
 import { OrderQueryService } from "../../services/order/OrderQuery.service.ts";
-import { MANUALLY_SETTABLE_STATUSES, OrderStatusService } from "../../services/order/OrderStatus.service.ts";
+import { OrderStatusService } from "../../services/order/OrderStatus.service.ts";
 import { OrderValidationService } from "../../services/order/OrderValidation.service.ts";
+import { KitchenTicketService } from "../../services/realtime/KitchenTicket.service.ts";
+import { AppError } from "../../utils/AppError.ts";
 import { createOrderSchema, orderItemSchema } from "../../validators/order.validator.ts";
+
+// Baristas and kitchen staff move orders forward but don't cancel them
+const CAN_CANCEL = new Set(["CASHIER", "SHIFT_SUPERVISOR", "MANAGER", "ADMIN", "TENANT_ADMIN", "SUPER_ADMIN"]);
 
 export class OrderController {
   //POST /api/orders
@@ -258,85 +263,59 @@ export class OrderController {
   }
 
   //PATCH /api/orders/:orderUuid/status
-  //Update order status
+  //Update order status. Answers with the kitchen ticket, not the order row:
+  //baristas call this, and the row has the customer's phone, address and prices
   static async updateStatus(req: Request, res: Response) {
     const traceId = req.headers["x-trace-id"] as string || `order_${Date.now()}`;
-    
+    const tenantUuid = req.tenant?.uuid;
+    // Only a super admin gets here without one
+    if (!tenantUuid) throw new AppError(400, "TENANT_CONTEXT_REQUIRED", "Send x-tenant-uuid to specify the tenant");
+
+    const { orderUuid } = req.params;
+    const { status, reason, notes } = req.body;
+
+    if (status === "CANCELLED" && !req.access?.roles.some((role) => CAN_CANCEL.has(role))) {
+      throw new AppError(403, "INSUFFICIENT_ROLE", "Your role cannot cancel orders");
+    }
+
+    let changed = true;
     try {
-      const tenantUuid = req.tenant!.uuid;
-      const { orderUuid } = req.params;
-      const { status, reason, notes } = req.body;
-      const changedBy = req.user!.userUuid;
-
-      if (!status) {
-        return res.status(400).json({
-          error: "VALIDATION_ERROR",
-          message: "Status is required",
-        });
-      }
-
-      // PAID / PAYMENT_FAILED are set only by the payment flow
-      if (!MANUALLY_SETTABLE_STATUSES.has(status)) {
-        return res.status(403).json({
-          error: "STATUS_NOT_ALLOWED",
-          message: `Status ${status} cannot be set manually`,
-        });
-      }
-
-      const order = await OrderStatusService.transition(orderUuid, status, {
+      await OrderStatusService.transition(orderUuid, status, {
         tenantUuid,
-        changedBy,
+        changedBy: req.user!.userUuid,
         reason,
         notes,
       });
-
-      logWithContext("info", "[Order] Status updated", {
-        traceId,
-        orderUuid,
-        newStatus: status,
-      });
-
-      MetricsService.increment("order.status.updated", 1, {
-        status,
-      });
-
-      return res.status(200).json({
-        success: true,
-        order,
-      });
-
     } catch (error: any) {
-      logWithContext("error", "[Order] Failed to update status", {
-        traceId,
-        error: error.message,
-      });
-
-      if (error.message === "ORDER_NOT_FOUND") {
-        return res.status(404).json({
-          error: "ORDER_NOT_FOUND",
-          message: "Order not found",
-        });
+      const message: string = error.message ?? "";
+      if (message === "ORDER_NOT_FOUND") {
+        throw new AppError(404, "ORDER_NOT_FOUND", "Order not found");
       }
-
-      if (error.message.includes("CANNOT_CANCEL_PAID_ORDER_HERE")) {
-        return res.status(409).json({
-          error: "USE_CANCEL_ENDPOINT",
-          message: "Paid orders must be cancelled via POST /orders/:orderUuid/cancel so the refund is issued",
-        });
+      if (message.includes("CANNOT_CANCEL_PAID_ORDER_HERE")) {
+        throw new AppError(409, "USE_CANCEL_ENDPOINT", "Paid orders must be cancelled via POST /orders/:orderUuid/cancel so the refund is issued");
       }
-
-      if (error.message.includes("Invalid transition")) {
-        return res.status(400).json({
-          error: "INVALID_STATUS_TRANSITION",
-          message: error.message,
-        });
+      if (!message.includes("Invalid transition")) {
+        logWithContext("error", "[Order] Failed to update status", { traceId, orderUuid, error: message });
+        throw error;
       }
-
-      return res.status(500).json({
-        error: "INTERNAL_SERVER_ERROR",
-        message: "Failed to update order status",
-      });
+      changed = false;
     }
+
+    const ticket = await KitchenTicketService.forOrder(tenantUuid, orderUuid);
+    if (!ticket) throw new AppError(404, "ORDER_NOT_FOUND", "Order not found");
+
+    // Refused under the row lock, so of two concurrent taps the second lands
+    // here too. Already in the requested status is a repeat, not a conflict.
+    if (!changed && ticket.status !== status) {
+      throw new AppError(409, "INVALID_STATUS_TRANSITION", `Order is ${ticket.status} and cannot move to ${status}`);
+    }
+
+    if (changed) {
+      logWithContext("info", "[Order] Status updated", { traceId, orderUuid, newStatus: status });
+      MetricsService.increment("order.status.updated", 1, { status });
+    }
+
+    return res.status(200).json({ success: true, order: ticket });
   }
 
   //POST /api/orders/:orderUuid/cancel

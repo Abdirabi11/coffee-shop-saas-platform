@@ -1,4 +1,5 @@
 import axios from "axios";
+import { env } from "../../../config/env.ts";
 import { logWithContext } from "../../observability/Logger.ts";
 import type { PaymentProvider } from "./paymentProvider.interface.ts";
 
@@ -7,9 +8,9 @@ export class EVCPlusProvider implements PaymentProvider {
     private merchantUuid: string;
     private apiKey: string;
     constructor() {
-        this.baseURL = process.env.EVC_PLUS_API_URL || "https://api.evcplus.so/v1";
-        this.merchantUuid = process.env.EVC_PLUS_MERCHANT_UUID!;
-        this.apiKey = process.env.EVC_PLUS_API_KEY!;
+        this.baseURL = env.EVC_PLUS_API_URL || "https://api.evcplus.so/v1";
+        this.merchantUuid = env.EVC_PLUS_MERCHANT_UUID!;
+        this.apiKey = env.EVC_PLUS_API_KEY!;
     }
 
     async createIntent(input: {
@@ -27,7 +28,7 @@ export class EVCPlusProvider implements PaymentProvider {
                     currency: input.currency,
                     phone_number: input.metadata.customerPhone, 
                     description: `Order ${input.metadata.orderUuid}`,
-                    callback_url: `${process.env.APP_URL}/api/payments/webhooks/evc`,
+                    callback_url: `${env.API_PUBLIC_URL}/api/payments/webhooks/evc`,
                     // Merchant reference doubles as the dedup key on EVC's side
                     // TODO: confirm field/header names against EVC Plus API docs
                     reference: input.idempotencyKey,

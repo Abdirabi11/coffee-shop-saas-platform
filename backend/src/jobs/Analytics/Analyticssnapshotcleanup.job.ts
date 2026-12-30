@@ -1,3 +1,4 @@
+import dayjs from "dayjs";
 import prisma from "../../config/prisma.ts"
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
 import { MetricsService } from "../../infrastructure/observability/MetricsService.ts";
@@ -35,6 +36,7 @@ export class AnalyticsSnapshotCleanupJob {
     
         try {
             let totalDeleted = 0;
+            let failed = 0;
             const results: { type: string; deleted: number; cutoff: string }[] = [];
         
             // Get all distinct snapshot types in the DB
@@ -64,6 +66,7 @@ export class AnalyticsSnapshotCleanupJob {
                         totalDeleted += result.count;
                     };
                 } catch (typeError: any) {
+                    failed++;
                     logWithContext("error", "[AnalyticsSnapshotCleanup] Failed for type", {
                         type,
                         error: typeError.message,
@@ -90,9 +93,8 @@ export class AnalyticsSnapshotCleanupJob {
             }
         
             const duration = Date.now() - startTime;
-            MetricsService.increment("analytics_snapshot_cleanup_completed", {
-                deleted: totalDeleted,
-            });
+            MetricsService.increment("analytics_snapshot_cleanup_completed");
+            MetricsService.increment("analytics_snapshot_cleanup_deleted", totalDeleted);
         
             logWithContext("info", "[AnalyticsSnapshotCleanup] Completed", {
                 totalDeleted,
@@ -101,7 +103,7 @@ export class AnalyticsSnapshotCleanupJob {
                 durationMs: duration,
             });
         
-            return { totalDeleted, details: results };
+            return { totalDeleted, failed, details: results };
         } catch (error: any) {
             logWithContext("error", "[AnalyticsSnapshotCleanup] Fatal error", {
                 error: error.message,

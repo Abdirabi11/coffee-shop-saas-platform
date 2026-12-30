@@ -62,22 +62,15 @@ import { CohortRetentionJob } from "./Analytics/cohortRetention.job.ts";
 
 
 
-// Every instance registers every job; withJobLock makes sure each run
-// executes on one instance only, and skips a tick while the previous run of
-// the same job is still going. Skipped ticks don't touch the heartbeat.
+export type ScheduledJob = { jobName: string; cronExpr: string; fn: () => Promise<unknown> };
+
+const jobs = new Map<string, ScheduledJob>();
+
 function schedule(cronExpr: string, jobName: string, fn: () => Promise<unknown>) {
-  cron.schedule(cronExpr, async () => {
-    try {
-      await withJobLock(jobName, () => trackJobExecution(jobName, fn));
-    } catch (error: any) {
-      console.error(`[CRON] ${jobName} failed:`, error.message);
-    }
-  });
+  jobs.set(jobName, { jobName, cronExpr, fn });
 }
 
-export function startScheduler() {
-  console.log("🕒 Starting scheduler...");
-
+function registerJobs() {
   // ─────────────────────────────────────────────────────────────────────────
   // 🔴 EVERY MINUTE (customer-facing delivery)
   // ─────────────────────────────────────────────────────────────────────────
@@ -137,6 +130,7 @@ export function startScheduler() {
   schedule("20 * * * *", "AnalyticsAggregationJob",         () => AnalyticsAggregationJob.run());
   schedule("25 * * * *", "DailyStoreMetricsJob",            () => DailyStoreMetricsJob.run());
   schedule("30 * * * *", "OrderMetricsCalculationJob",      () => OrderMetricsCalculationJob.run());
+  schedule("35 * * * *", "ProductMetricsCalculationJob",    () => ProductMetricsCalculationJob.run());
  
   // ─────────────────────────────────────────────────────────────────────────
   // 🟢 EVERY FEW HOURS
@@ -166,7 +160,6 @@ export function startScheduler() {
   // Hourly: each store's previous local day, once it is past 02:00 there
   schedule("5 * * * *",  "DailyReconciliationJob",          () => DailyReconciliationJob.run());
   schedule("0 2 * * *",  "PerformanceCalculationJob",       () => PerformanceCalculationJob.run());
-  schedule("0 2 * * *",  "ProductMetricsCalculationJob",    () => ProductMetricsCalculationJob.run());
   schedule("0 2 * * *",  "MenuSnapshotJob",                 () => MenuSnapshotJob.run());
   schedule("0 2 * * *",  "InventoryReconciliationJob",      () => InventoryReconciliationJob.run());
   schedule("30 2 * * *", "ProductPopularityJob",            () => ProductPopularityJob.runDaily());
@@ -217,18 +210,34 @@ export function startScheduler() {
   // ─────────────────────────────────────────────────────────────────────────
  
   schedule("0 0 1 1 *",  "QuotaResetJob.yearly",            () => QuotaResetJob.runYearly());
- 
+}
 
-  console.log("✅ Scheduler started — 60 jobs registered");
-  console.log("  ⚡ Every minute:  1 job  (email outbox)");
-  console.log("  ⚡ Every 5 min:   9 jobs (payments, orders, inventory, shifts, cache)");
-  console.log("  🔄 Every 10 min:  5 jobs (refunds, stuck orders, breaks, webhooks, dashboards)");
-  console.log("  🔄 Every 15 min:  4 jobs (webhooks, shifts, orders, menu cache)");
-  console.log("  🔄 Every 30 min:  3 jobs (payment retry, stock check, OTP cleanup)");
-  console.log("  ⏰ Every hour:    5 jobs (sessions, clock-out, labor, stock alerts, revenue)");
-  console.log("  ⏰ Every 2-6 hr:  3 jobs (anomalies, drawer reminders, menu warmup)");
-  console.log("  🌙 Daily:        28 jobs (reconciliation, metrics, analytics, cleanup)");
-  console.log("  📅 Weekly:        1 job  (snapshot cleanup)");
-  console.log("  📅 Monthly:       7 jobs (invoices, quotas, revenue, billing, commissions)");
-  console.log("  📅 Yearly:        1 job  (quota reset)");
+registerJobs();
+
+export function scheduledJobs(): ScheduledJob[] {
+  return [...jobs.values()];
+}
+
+// withJobLock makes sure each run executes on one instance only, and skips a
+// tick while the previous run of the same job is still going. Skipped ticks
+// don't touch the heartbeat.
+export function runScheduledJob(job: ScheduledJob) {
+  return withJobLock(job.jobName, () => trackJobExecution(job.jobName, job.fn));
+}
+
+// Every instance with RUN_JOBS on starts every job
+export function startScheduler() {
+  console.log("🕒 Starting scheduler...");
+
+  for (const job of jobs.values()) {
+    cron.schedule(job.cronExpr, async () => {
+      try {
+        await runScheduledJob(job);
+      } catch (error: any) {
+        console.error(`[CRON] ${job.jobName} failed:`, error.message);
+      }
+    });
+  }
+
+  console.log(`✅ Scheduler started — ${jobs.size} jobs registered`);
 }

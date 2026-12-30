@@ -3,6 +3,11 @@ import { eventBus } from "../../events/eventBus.ts";
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
 import { MetricsService } from "../../infrastructure/observability/MetricsService.ts";
 
+// Short on purpose: anyone who knows a phone number can fail its codes, so a
+// long lock would let them keep its owner out
+const LOGIN_LOCK_THRESHOLD = 10;
+const LOGIN_LOCK_MS = 15 * 60 * 1000;
+
 export class FraudService {
     static async recordOtpFraud(input: {
         userUuid: string;
@@ -53,14 +58,29 @@ export class FraudService {
         }
     }
  
+    // Locks the account first: recording the event must not stand in the way.
+    // tenantUuid is null when signing in, before any tenant is known.
     static async recordLoginBruteForce(input: {
         userUuid: string;
-        tenantUuid: string;
+        tenantUuid: string | null;
         ipAddress: string;
         attemptUuid?: string;
     }) {
         try {
-            await prisma.fraudEvent.create({
+            const user = await prisma.user.update({
+                where: { uuid: input.userUuid },
+                data: { failedLoginAttempts: { increment: 1 } },
+                select: { failedLoginAttempts: true },
+            });
+            const locked = user.failedLoginAttempts >= LOGIN_LOCK_THRESHOLD;
+            if (locked) {
+                await prisma.user.update({
+                    where: { uuid: input.userUuid },
+                    data: { lockedUntil: new Date(Date.now() + LOGIN_LOCK_MS) },
+                });
+            }
+
+            const fraudEvent = await prisma.fraudEvent.create({
                 data: {
                     tenantUuid: input.tenantUuid,
                     userUuid: input.userUuid,
@@ -72,29 +92,24 @@ export class FraudService {
                     status: "CONFIRMED",
                     metadata: input.attemptUuid ? { attemptUuid: input.attemptUuid } : undefined,
                 },
+                select: { uuid: true },
             });
-        
-            // Increment failed attempts and check lock threshold
-            const user = await prisma.user.update({
-                where: { uuid: input.userUuid },
-                data: { failedLoginAttempts: { increment: 1 } },
-                select: { failedLoginAttempts: true },
-            });
-    
-            if (user.failedLoginAttempts >= 10) {
-                await prisma.user.update({
-                    where: { uuid: input.userUuid },
-                    data: {
-                        lockedUntil: new Date(Date.now() + 24 * 60 * 60 * 1000),
-                    },
-                });
-        
+
+            if (locked && input.tenantUuid) {
                 await this.createSecurityAlert({
                     tenantUuid: input.tenantUuid,
                     title: "Account Locked — Too Many Failed Logins",
                     message: `User locked after ${user.failedLoginAttempts} failed attempts`,
                     level: "CRITICAL",
                     context: { userUuid: input.userUuid },
+                });
+            } else if (locked) {
+                // AdminAlert needs a tenant
+                logWithContext("warn", "[Fraud] Account locked, no tenant to alert", {
+                    userUuid: input.userUuid,
+                    fraudEventUuid: fraudEvent.uuid,
+                    failedLoginAttempts: user.failedLoginAttempts,
+                    ipAddress: input.ipAddress,
                 });
             }
         
@@ -103,6 +118,33 @@ export class FraudService {
             logWithContext("error", "[Fraud] Failed to record login brute force", {
                 error: error.message,
             });
+        }
+    }
+
+    // A replaced refresh token was presented again. Never throws: the caller
+    // still has to answer 401.
+    static async recordTokenReuse(input: {
+        userUuid: string;
+        tenantUuid: string | null;
+        reason: string;
+        ipAddress: string;
+        deviceFingerprint?: string;
+    }) {
+        try {
+            await prisma.fraudEvent.create({
+                data: {
+                    ...input,
+                    type: "ACCOUNT_TAKEOVER_ATTEMPT",
+                    category: "AUTHENTICATION",
+                    severity: "CRITICAL",
+                    status: "CONFIRMED",
+                },
+            });
+            if (!input.tenantUuid) {
+                logWithContext("warn", "[Fraud] Token reuse on an account without a tenant", { userUuid: input.userUuid });
+            }
+        } catch (error: any) {
+            logWithContext("error", "[Fraud] Failed to record token reuse", { error: error.message });
         }
     }
     

@@ -3,6 +3,76 @@ import prisma from "../../config/prisma.ts"
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
 import { invalidateCache, withCache } from "../../infrastructure/cache/cache.ts";
 
+const PERMISSION_NAMES = {
+    "order.create": "Create Orders",
+    "order.read": "View Orders",
+    "order.update": "Update Orders",
+    "order.update_status": "Update Order Status",
+    "order.cancel": "Cancel Orders",
+    "order.refund": "Refund Orders",
+    "product.read": "View Products",
+    "product.update": "Update Products",
+    "menu.read": "View Menu",
+    "menu.create": "Create Menu Items",
+    "menu.update": "Update Menu",
+    "menu.delete": "Delete Menu Items",
+    "staff.read": "View Staff",
+    "staff.create": "Create Staff",
+    "staff.update": "Update Staff",
+    "staff.manage": "Manage Staff",
+    "staff.terminate": "Terminate Staff",
+    "time_entry.read": "View Time Entries",
+    "break.view_violations": "View Break Violations",
+    "approvals.view_history": "View Approval History",
+    "shift.read": "View Shifts",
+    "shift.create": "Create Shifts",
+    "shift.update": "Update Shifts",
+    "shift.cancel": "Cancel Shifts",
+    "shift.manage": "Manage Shifts",
+    "cash.open": "Open Cash Drawer",
+    "cash.close": "Close Cash Drawer",
+    "cash.view_history": "View Cash Drawer History",
+    "reports.view": "View Reports",
+    "labor_cost.read": "View Labor Cost",
+    "payroll.calculate": "Calculate Payroll",
+    "payroll.approve": "Approve Payroll",
+    "payroll.export": "Export Payroll",
+} as const;
+type PermissionSlug = keyof typeof PERMISSION_NAMES;
+
+// What a store role may do when no Role row in the database replaces it: the
+// matrix in docs/plan/ARCHITECTURE.md §8, plus the order/product/cash slugs
+// that predate it. The owner and tenant admins don't come through here
+// (checkPermission lets them pass).
+const EVERY_ROLE: PermissionSlug[] = ["order.read", "menu.read", "shift.read"];
+
+const SUPERVISOR: PermissionSlug[] = [
+    ...EVERY_ROLE,
+    "order.create", "order.update", "order.cancel",
+    "product.read",
+    "cash.open", "cash.close", "cash.view_history",
+    "staff.read", "time_entry.read", "break.view_violations", "approvals.view_history",
+];
+
+const MANAGER: PermissionSlug[] = [
+    ...SUPERVISOR,
+    "order.refund",
+    "product.update",
+    "menu.create", "menu.update", "menu.delete",
+    "staff.create", "staff.update", "staff.manage",
+    "shift.create", "shift.update", "shift.cancel", "shift.manage",
+    "reports.view", "labor_cost.read", "payroll.calculate",
+];
+
+const DEFAULT_ROLE_PERMISSIONS: Record<string, PermissionSlug[] | undefined> = {
+    ADMIN: [...MANAGER, "staff.terminate", "payroll.approve", "payroll.export"],
+    MANAGER,
+    STORE_MANAGER: MANAGER,
+    SHIFT_SUPERVISOR: SUPERVISOR,
+    CASHIER: [...EVERY_ROLE, "order.create", "product.read"],
+    BARISTA: [...EVERY_ROLE, "order.update_status", "product.read"],
+    KITCHEN_STAFF: [...EVERY_ROLE, "order.update_status"],
+};
 
 export class PermissionManagementService{
     //Check if user has permission (works offline with cached data)
@@ -354,7 +424,9 @@ export class PermissionManagementService{
     }
 
     private static async getRolePermissions(role: string) {
-        const cacheKey = `permissions:role:${role}`;
+        // v2: the defaults changed in P1.3. Bump it whenever they change, or
+        // cached entries keep the old ones.
+        const cacheKey = `permissions:role:v2:${role}`;
 
         return withCache(cacheKey, 600, async () => {
             // Get default role permissions based on role
@@ -382,49 +454,7 @@ export class PermissionManagementService{
 
 
     private static getDefaultRolePermissions(role: string) {
-        const permissionsByRole: Record<string, any[]> = {
-            STORE_MANAGER: [
-                { slug: "order.create", name: "Create Orders" },
-                { slug: "order.read", name: "View Orders" },
-                { slug: "order.update", name: "Update Orders" },
-                { slug: "order.cancel", name: "Cancel Orders" },
-                { slug: "order.refund", name: "Refund Orders" },
-                { slug: "product.read", name: "View Products" },
-                { slug: "product.update", name: "Update Products" },
-                { slug: "staff.read", name: "View Staff" },
-                { slug: "staff.manage", name: "Manage Staff" },
-                { slug: "shift.manage", name: "Manage Shifts" },
-                { slug: "cash.open", name: "Open Cash Drawer" },
-                { slug: "cash.close", name: "Close Cash Drawer" },
-                { slug: "reports.view", name: "View Reports" },
-            ],
-            SHIFT_SUPERVISOR: [
-                { slug: "order.create", name: "Create Orders" },
-                { slug: "order.read", name: "View Orders" },
-                { slug: "order.update", name: "Update Orders" },
-                { slug: "order.cancel", name: "Cancel Orders" },
-                { slug: "product.read", name: "View Products" },
-                { slug: "staff.read", name: "View Staff" },
-                { slug: "cash.open", name: "Open Cash Drawer" },
-                { slug: "cash.close", name: "Close Cash Drawer" },
-            ],
-            CASHIER: [
-                { slug: "order.create", name: "Create Orders" },
-                { slug: "order.read", name: "View Orders" },
-                { slug: "product.read", name: "View Products" },
-            ],
-            BARISTA: [
-                { slug: "order.read", name: "View Orders" },
-                { slug: "order.update_status", name: "Update Order Status" },
-                { slug: "product.read", name: "View Products" },
-            ],
-            KITCHEN_STAFF: [
-                { slug: "order.read", name: "View Orders" },
-                { slug: "order.update_status", name: "Update Order Status" },
-            ],
-        };
-
-        return permissionsByRole[role] || [];
+        return (DEFAULT_ROLE_PERMISSIONS[role] ?? []).map((slug) => ({ slug, name: PERMISSION_NAMES[slug] }));
     }
 
     static async getAllPermissions() {

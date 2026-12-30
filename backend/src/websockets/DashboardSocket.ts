@@ -6,6 +6,7 @@ import { KitchenTicketService } from "../services/realtime/KitchenTicket.service
 import { StoreStatusService } from "../services/store/StoreStatus.service.ts";
 import prisma from "../config/prisma.ts";
 import { verifyAccessToken } from "../utils/jwt.ts";
+import { env } from "../config/env.ts";
 import type { AccessTokenPayload } from "../types/auth.types.ts";
 
 // Who the socket is, from the database at handshake (not token claims)
@@ -13,6 +14,9 @@ export interface SocketIdentity {
   userUuid: string;
   isSuperAdmin: boolean;
 }
+
+// DENIED is final until access changes; ERROR is worth retrying
+type SubscribeResult = { ok: true } | { ok: false; code: "DENIED" | "ERROR" };
 
 // Tenant-level roles that see the tenant-wide room (every store's orders and
 // payments, billing and quota events). Plain members - customers, store
@@ -72,7 +76,7 @@ export class DashboardSocket {
   constructor(server: Server) {
     this.io = new SocketIOServer(server, {
     cors: {
-      origin: process.env.CLIENT_URL,
+      origin: env.CORS_ORIGINS,
       credentials: true,
     },
       path: "/socket.io/dashboard",
@@ -128,8 +132,12 @@ export class DashboardSocket {
         userUuid: user.userUuid,
       });
 
-      // Handle room subscriptions
-      socket.on("subscribe", async (room: string) => {
+      // Handle room subscriptions. The callback is optional; without one the
+      // client only hears subscribe:denied
+      socket.on("subscribe", async (room: string, ack?: (result: SubscribeResult) => void) => {
+        const answer = (result: SubscribeResult) => {
+          if (typeof ack === "function") ack(result);
+        };
         try {
           if (!(await canJoinDashboardRoom(identity, room))) {
             logWithContext("warn", "[DashboardSocket] Room subscription denied", {
@@ -138,6 +146,7 @@ export class DashboardSocket {
               room,
             });
             socket.emit("subscribe:denied", { room });
+            answer({ ok: false, code: "DENIED" });
             return;
           }
 
@@ -146,11 +155,13 @@ export class DashboardSocket {
             socketId: socket.id,
             room,
           });
+          answer({ ok: true });
         } catch (error: any) {
           logWithContext("error", "[DashboardSocket] Subscribe failed", {
             socketId: socket.id,
             error: error.message,
           });
+          answer({ ok: false, code: "ERROR" });
         }
       });
 
@@ -249,7 +260,7 @@ export class DashboardSocket {
       // Paid: this is when the order reaches the kitchen, with everything
       // needed to make it
       if (to === "PAID") {
-        const ticket = await KitchenTicketService.forOrder(orderUuid);
+        const ticket = await KitchenTicketService.forOrder(tenantUuid, orderUuid);
         if (ticket) {
           this.io.to(`store:${storeUuid}`).emit("order:new", { order: ticket, timestamp });
         }

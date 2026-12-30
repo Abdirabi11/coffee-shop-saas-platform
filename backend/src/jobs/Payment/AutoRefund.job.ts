@@ -43,6 +43,7 @@ export class AutoRefundJob {
     
         try {
             await RefundService.requestRefund({
+                tenantUuid: order.tenantUuid,
                 orderUuid,
                 reason: `Auto-refund: ${reason}`,
                 requestedBy: "SYSTEM",

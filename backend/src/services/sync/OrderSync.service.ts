@@ -160,7 +160,7 @@ export class OrderSyncService{
 
         // Price from the server's menu. Client prices are ignored entirely.
         const menu = await MenuService.getStoreMenu({ tenantUuid, storeUuid });
-        const menuSnapshot = await MenuSnapshotService.getCurrentSnapshot(storeUuid);
+        const menuVersion = await MenuSnapshotService.versionForOrder({ tenantUuid, storeUuid });
         const pricing = await OrderPricingService.resolveItems(tenantUuid, storeUuid, menu, items);
 
         if (pricing.items.length === 0) {
@@ -197,8 +197,7 @@ export class OrderSyncService{
                     totalAmount: pricing.totalAmount,
                     appliedPromos: pricing.appliedPromos,
                     taxBreakdown: pricing.taxBreakdown,
-                    menuSnapshotUuid: menuSnapshot?.uuid,
-                    menuVersion: menuSnapshot?.version ?? 1,
+                    ...menuVersion,
                     pricingSnapshot: {
                         source: "OFFLINE_SYNC",
                         deviceId: input.deviceId ?? null,

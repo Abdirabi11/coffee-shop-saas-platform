@@ -1,21 +1,33 @@
 import express from "express"
+import { z } from "zod";
 import { OrderController } from "../../controllers/order/Order.controller.ts";
 import { authenticate, authorizeOrder, authorizeStore, requireStoreAccess } from "../../middlewares/auth.middleware.ts";
-import { burstProtection, rateLimitByTenant } from "../../middlewares/rateLimitByTenant.middleware.ts";
+import { rateLimitByTenant } from "../../middlewares/rateLimitByTenant.middleware.ts";
 import { requireTenantContext } from "../../middlewares/requireTenantContext.middleware.ts";
+import { validateZod } from "../../middlewares/validateZod.ts";
+
+const WRITE_METHODS = ["POST", "PUT", "PATCH", "DELETE"];
+
+// PAID and PAYMENT_FAILED are set only by the payment flow
+const updateStatusBody = z.object({
+  status: z.enum(["PREPARING", "READY", "COMPLETED", "CANCELLED"]),
+  reason: z.string().max(500).optional(),
+  notes: z.string().max(1000).optional(),
+});
 
 const router = express.Router();
 
 router.use(authenticate);
 router.use(requireTenantContext);
 
-// Burst protection (10 requests in 10 seconds)
-router.use(burstProtection());
+// Burst protection, writes only: a screen that reconnects refetches several
+// lists at once, and that must not use up the taps that follow
+router.use(rateLimitByTenant({ points: 20, duration: 10, keyPrefix: "order:burst", methods: WRITE_METHODS }));
 
 // Per user within the tenant. Reads are generous so kitchen display / order
 // screen polling doesn't starve writes; writes are capped separately.
 router.use(rateLimitByTenant({ points: 300, duration: 60, keyPrefix: "order:read", methods: ["GET"] }));
-router.use(rateLimitByTenant({ points: 60, duration: 60, keyPrefix: "order:write", methods: ["POST", "PUT", "PATCH", "DELETE"] }));
+router.use(rateLimitByTenant({ points: 60, duration: 60, keyPrefix: "order:write", methods: WRITE_METHODS }));
 
 // Create / list / stats / active take the store from the request (body or
 // ?storeUuid=) and the handlers scope their data to it, so store roles count
@@ -45,10 +57,11 @@ router.get(
   OrderController.getStats
 );
 
-//Get active orders (kitchen display)
+//Get active orders. Full orders with customer contact data, so not for
+//BARISTA or KITCHEN_STAFF: the kitchen display loads /api/kitchen instead
 router.get(
   "/active",
-  authorizeStore("CASHIER", "MANAGER", "TENANT_ADMIN", "ADMIN"),
+  authorizeStore("CASHIER", "SHIFT_SUPERVISOR", "MANAGER", "TENANT_ADMIN", "ADMIN"),
   // requireStoreAccess,
   OrderController.getActive
 );
@@ -59,21 +72,23 @@ router.get(
 //Get single order
 router.get(
   "/:orderUuid",
-  authorizeOrder("CUSTOMER", "CASHIER", "MANAGER", "TENANT_ADMIN", "ADMIN"),
+  authorizeOrder("CUSTOMER", "CASHIER", "SHIFT_SUPERVISOR", "MANAGER", "TENANT_ADMIN", "ADMIN"),
   OrderController.getOne
 );
 
 //Get order timeline
 router.get(
   "/:orderUuid/timeline",
-  authorizeOrder("CUSTOMER", "CASHIER", "MANAGER", "TENANT_ADMIN", "ADMIN"),
+  authorizeOrder("CUSTOMER", "CASHIER", "SHIFT_SUPERVISOR", "MANAGER", "TENANT_ADMIN", "ADMIN"),
   OrderController.getTimeline
 );
 
-//Update order status
+//Update order status. Never add "STAFF" here: it is also the tenant role
+//every customer holds. Who may cancel is narrower: see the controller
 router.patch(
   "/:orderUuid/status",
-  authorizeOrder("CASHIER", "MANAGER", "TENANT_ADMIN", "ADMIN"),
+  authorizeOrder("CASHIER", "BARISTA", "KITCHEN_STAFF", "SHIFT_SUPERVISOR", "MANAGER", "ADMIN", "TENANT_ADMIN"),
+  validateZod(updateStatusBody),
   OrderController.updateStatus
 );
 

@@ -66,9 +66,10 @@ function getIP(req: Request): string {
     return clientIp(req);
 }
  
+// The signed-in user, else the address. Never a body field: the caller could
+// change it on every request and never reach the limit.
 function getUserFromToken(req: Request): string {
-    // For token rotation, extract user from the refresh token body
-    return (req as any).user?.uuid || req.body?.userUuid || getIP(req);
+    return req.user?.userUuid || getIP(req);
 }
  
 // ── Pre-configured limiters
@@ -82,12 +83,13 @@ export const loginRateLimit = createRateLimiter({
     message: "Too many login attempts. Please try again in 15 minutes.",
 });
  
-// OTP verification: 5 attempts per phone per 15 minutes
+// OTP and 2FA codes: 5 attempts per IP per 15 minutes. Guesses are also counted
+// per login attempt and per 2FA temp token, whatever the address.
 export const otpRateLimit = createRateLimiter({
     windowMs: 15 * 60 * 1000,
     maxAttempts: 5,
     keyPrefix: "otp",
-    keyExtractor: (req) => req.body?.phoneNumber || getIP(req),
+    keyExtractor: getIP,
     message: "Too many OTP attempts. Please try again in 15 minutes.",
 });
  
@@ -114,7 +116,7 @@ export const passwordChangeRateLimit = createRateLimiter({
         windowMs: 60 * 60 * 1000,
         maxAttempts: 5,
         keyPrefix: "pwchange",
-        keyExtractor: (req) => (req as any).user?.uuid || getIP(req),
+        keyExtractor: getUserFromToken,
         message: "Too many password change attempts.",
 });
  

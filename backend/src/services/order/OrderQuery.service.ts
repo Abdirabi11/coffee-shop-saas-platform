@@ -1,4 +1,59 @@
+import type { Prisma } from "@prisma/client";
 import prisma from "../../config/prisma.ts"
+
+// The customer as these responses show them. Never `user: true`: the row
+// holds the PIN and password hashes, the OTP and the reset token.
+const safeUserSelect = {
+    uuid: true,
+    firstName: true,
+    lastName: true,
+    email: true,
+    phoneNumber: true,
+} satisfies Prisma.UserSelect;
+
+// What a receipt or an order screen needs. Never `payments: true`: the row
+// holds the gateway's client secret and raw payloads, and internal fraud and
+// review notes, and customers read these responses too.
+const safePaymentSelect = {
+    uuid: true,
+    status: true,
+    paymentFlow: true,
+    paymentMethod: true,
+    provider: true,
+    amount: true,
+    currency: true,
+    subtotal: true,
+    tax: true,
+    discount: true,
+    isPartial: true,
+    amountTendered: true,
+    changeGiven: true,
+    receiptNumber: true,
+    processedBy: true,
+    processedAt: true,
+    paidAt: true,
+    failedAt: true,
+    failureCode: true,
+    voidedAt: true,
+    expiresAt: true,
+    createdAt: true,
+} satisfies Prisma.PaymentSelect;
+
+// Never `refunds: true`: the row holds the provider's raw result. `reason`
+// and `failureReason` are staff and provider free text, so they stay out too.
+const safeRefundSelect = {
+    uuid: true,
+    paymentUuid: true,
+    type: true,
+    status: true,
+    provider: true,
+    amount: true,
+    currency: true,
+    requestedAt: true,
+    approvedAt: true,
+    processedAt: true,
+    failedAt: true,
+} satisfies Prisma.RefundSelect;
 
 export class OrderQueryService{
     static async getByUuid(input: {
@@ -17,15 +72,15 @@ export class OrderQueryService{
                         product: true,
                     },
                 },
-                payments: true,
-                refunds: true,
+                payments: { select: safePaymentSelect },
+                refunds: { select: safeRefundSelect },
                 statusHistory: input.includeHistory
                     ? {
                         orderBy: { createdAt: "desc" },
                     }
                     : false,
                 tenantUser: {
-                    include: { user: true },
+                    include: { user: { select: safeUserSelect } },
                 },
                 store: true,
             },
@@ -103,9 +158,9 @@ export class OrderQueryService{
                     items: {
                         include: { product: true },
                     },
-                    payments: true,
+                    payments: { select: safePaymentSelect },
                     tenantUser: {
-                        include: { user: true },
+                        include: { user: { select: safeUserSelect } },
                     },
                 },
                 orderBy: { createdAt: "desc" },

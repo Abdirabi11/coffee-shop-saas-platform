@@ -26,7 +26,7 @@ router.use(requireTenantContext);
 // storeUuid), so a cashier can only take payments for their stores' orders
 router.post(
     "/process",
-    checkRole(["CASHIER", "MANAGER", "ADMIN"], storeOf.order("orderUuid", "body")),
+    checkRole(["CASHIER", "SHIFT_SUPERVISOR", "MANAGER", "ADMIN"], storeOf.order("orderUuid", "body")),
     CashierPaymentController.processPayment
 );
  
@@ -43,7 +43,7 @@ router.post(
 // Body: { drawerUuid }
 router.post(
     "/refunds/:refundUuid/pay-cash",
-    checkRole(["CASHIER", "MANAGER", "ADMIN"], storeOf.record("refund", "refundUuid")),
+    checkRole(["CASHIER", "SHIFT_SUPERVISOR", "MANAGER", "ADMIN"], storeOf.record("refund", "refundUuid")),
     CashierPaymentController.payCashRefund
 );
  
