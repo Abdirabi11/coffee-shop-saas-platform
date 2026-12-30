@@ -5,6 +5,9 @@ import { StoreDashboardService } from "../../services/Dashboards/StoreDashboard.
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
 import { StoreDailyMetricsService } from "../../services/Dashboards/StoreDailyMetrics.service.ts";
 import { StoreHoursService } from "../../services/store/StoreHours.service.ts";
+import { TenantOnboardingService } from "../../services/tenant/TenantOnboarding.service.ts";
+import { AppError } from "../../utils/AppError.ts";
+import { clientIp } from "../../utils/clientIp.ts";
 
 export class StoreController {
  
@@ -225,13 +228,42 @@ export class StoreController {
  
             return res.status(200).json({
                 success: true,
-                data: { ...store, isOpen },
+                data: {
+                    ...store,
+                    // Decimals would go out as strings
+                    taxRate: store.taxRate.toNumber(),
+                    serviceChargeRate: store.serviceChargeRate.toNumber(),
+                    isOpen,
+                },
             });
         } catch (error: any) {
             return res.status(500).json({ success: false, error: "FETCH_FAILED" });
         }
     }
  
+    // PATCH /store/:storeUuid/pricing
+    // Body (storePricingSchema): { taxRate?, serviceChargeRate? }, in percent
+    static async updatePricing(req: Request, res: Response) {
+        // Super admins may arrive without one
+        if (!req.tenant) throw new AppError(400, "TENANT_CONTEXT_REQUIRED", "Send x-tenant-uuid to name the tenant");
+
+        const { taxRate, serviceChargeRate } = req.body;
+        const data = await TenantOnboardingService.updatePricing({
+            tenantUuid: req.tenant.uuid,
+            storeUuid: String(req.params.storeUuid),
+            taxRate,
+            serviceChargeRate,
+            updatedBy: {
+                userUuid: req.user!.userUuid,
+                // A super admin acts without a membership row
+                tenantUserUuid: req.user!.globalRole === "SUPER_ADMIN" ? null : req.tenantUser!.uuid,
+            },
+            ipAddress: clientIp(req),
+            userAgent: req.get("user-agent") ?? "unknown",
+        });
+        return res.status(200).json({ success: true, data });
+    }
+
     // GET /store (list all stores for tenant)
     static async listStores(req: Request, res: Response) {
         try {

@@ -6,6 +6,8 @@ import { PlanLimitService } from "../billing/PlanLimit.service.ts";
 import { StoreDashboardService } from "../Dashboards/StoreDashboard.service.ts";
 import { MenuCacheService } from "../menu/menuCache.service.ts";
 import { slugify } from "../../utils/slugify.ts";
+import { AppError } from "../../utils/AppError.ts";
+import { posFlagsForRole } from "../../domain/auth/posFlags.ts";
 
 // Errors carry a code first ("INVALID_TIMEZONE: ..."); the controller maps
 // them to 4xx answers
@@ -174,7 +176,7 @@ export class TenantOnboardingService {
                     // take the last slot. Throws NO_ACTIVE_SUBSCRIPTION /
                     // PLAN_LIMIT_REACHED.
                     await PlanLimitService.assertCanAdd(tx, input.tenantUuid, "maxStores");
-                    return tx.store.create({
+                    const store = await tx.store.create({
                         data: {
                             tenantUuid: input.tenantUuid,
                             slug,
@@ -189,6 +191,8 @@ export class TenantOnboardingService {
                             longitude: profile.longitude ?? undefined,
                         },
                     });
+                    await this.assignCreator(tx, input.tenantUuid, store.uuid, input.createdBy);
+                    return store;
                 });
 
                 logWithContext("info", "[Onboarding] Store created", {
@@ -203,6 +207,114 @@ export class TenantOnboardingService {
             }
         }
         throw new OnboardingError("SLUG_UNAVAILABLE", 409, "Try a different name");
+    }
+
+    // Makes whoever created the store its ADMIN: drawers and the offline
+    // endpoints need an assignment, which owners had no way to get. A super
+    // admin isn't a member of the tenant, so the owner gets it instead.
+    private static async assignCreator(tx: Prisma.TransactionClient, tenantUuid: string, storeUuid: string, createdBy: string) {
+        const { ownerUuid } = await tx.tenant.findUniqueOrThrow({ where: { uuid: tenantUuid }, select: { ownerUuid: true } });
+        const members = await tx.tenantUser.findMany({
+            where: { tenantUuid, userUuid: { in: [createdBy, ownerUuid] }, isActive: true },
+            select: { uuid: true, userUuid: true },
+        });
+        const member = members.find((m) => m.userUuid === createdBy) ?? members[0];
+        if (!member) throw new OnboardingError("OWNER_NOT_A_MEMBER", 409, "The tenant's owner has no active membership");
+
+        const otherStore = await tx.userStore.findFirst({
+            where: { tenantUuid, userUuid: member.userUuid, isActive: true },
+            select: { uuid: true },
+        });
+        // A tenant admin's first assignment takes a staff seat, as it does in
+        // grantStoreAccess; the owner never uses one
+        if (!otherStore && member.userUuid !== ownerUuid) {
+            await PlanLimitService.assertCanAdd(tx, tenantUuid, "maxStaff");
+        }
+
+        await tx.userStore.create({
+            data: {
+                tenantUuid,
+                storeUuid,
+                userUuid: member.userUuid,
+                tenantUserUuid: member.uuid,
+                role: "ADMIN",
+                isPrimary: !otherStore,
+                canAccessPOS: true,
+                canManageStaff: true,
+                ...posFlagsForRole("ADMIN"),
+            },
+        });
+    }
+
+    // Sets the store's tax and service charge rates (percent). Orders are
+    // priced from these when created, so existing totals don't move; editing
+    // the items of a PENDING order prices it again, at the rates of that moment.
+    static async updatePricing(input: {
+        tenantUuid: string;
+        storeUuid: string;
+        taxRate?: number;
+        serviceChargeRate?: number;
+        updatedBy: { userUuid: string; tenantUserUuid: string | null };
+        ipAddress: string;
+        userAgent: string;
+    }) {
+        const select = { uuid: true, taxRate: true, serviceChargeRate: true } as const;
+        const rates = (s: { taxRate: Prisma.Decimal; serviceChargeRate: Prisma.Decimal }) => ({
+            taxRate: s.taxRate.toNumber(),
+            serviceChargeRate: s.serviceChargeRate.toNumber(),
+        });
+
+        const after = await prisma.$transaction(async (tx) => {
+            // Locked, so "before" in the audit log is what this change replaced
+            await tx.$queryRaw`SELECT 1 FROM "Store" WHERE "uuid" = ${input.storeUuid} AND "tenantUuid" = ${input.tenantUuid} FOR UPDATE`;
+            const store = await tx.store.findFirst({
+                where: { uuid: input.storeUuid, tenantUuid: input.tenantUuid, deletedAt: null },
+                select: { ...select, name: true },
+            });
+            if (!store) throw new AppError(404, "STORE_NOT_FOUND", "Store not found");
+
+            const updated = await tx.store.update({
+                where: { uuid: store.uuid },
+                data: { taxRate: input.taxRate, serviceChargeRate: input.serviceChargeRate },
+                select,
+            });
+            await tx.auditLog.create({
+                data: {
+                    tenantUuid: input.tenantUuid,
+                    storeUuid: store.uuid,
+                    actorUuid: input.updatedBy.tenantUserUuid,
+                    userUuid: input.updatedBy.userUuid,
+                    performedBy: input.updatedBy.userUuid,
+                    action: "STORE_PRICING_UPDATED",
+                    category: "FINANCIAL",
+                    entityType: "STORE",
+                    entityUuid: store.uuid,
+                    targetType: "STORE",
+                    targetUuid: store.uuid,
+                    targetName: store.name,
+                    changesBefore: rates(store),
+                    changesAfter: rates(updated),
+                    ipAddress: input.ipAddress,
+                    userAgent: input.userAgent,
+                },
+            });
+            return rates(updated);
+        });
+
+        await MenuCacheService.invalidate({
+            tenantUuid: input.tenantUuid,
+            storeUuid: input.storeUuid,
+            reason: "PRICE_CHANGE",
+            triggeredBy: input.updatedBy.userUuid,
+        }).catch((error: Error) => {
+            // The cache expires on its own; the rates are saved
+            logWithContext("warn", "[Onboarding] Menu cache invalidation after pricing update failed", {
+                storeUuid: input.storeUuid,
+                error: error.message,
+            });
+        });
+
+        return { storeUuid: input.storeUuid, ...after };
     }
 
     // Updates the store's profile. A timezone change re-keys everything

@@ -5,9 +5,11 @@ import prisma from "../../config/prisma.ts"
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
 import { EmailService } from "../notification/Email.service.ts";
 import { PlanLimitService } from "../billing/PlanLimit.service.ts";
+import { posFlagsForRole } from "../../domain/auth/posFlags.ts";
 
 
-// Store-level role an invitee gets at each store they're given
+// Store-level role an invitee gets at each store they're given, when the
+// invitation doesn't name one
 const STORE_ROLE_FOR_TENANT_ROLE: Record<TenantRole, StoreRole> = {
     TENANT_ADMIN: "ADMIN",
     REGIONAL_MANAGER: "MANAGER",
@@ -21,6 +23,7 @@ export class TenantInvitationService{
         email: string;
         role: TenantRole;
         storeUuids: string[]; // Which stores they can access
+        storeRole?: StoreRole | null; // Their role at those stores
         invitedBy: string;
     }) {
         try {
@@ -67,6 +70,7 @@ export class TenantInvitationService{
                 }
 
                 return tx.tenantInvitation.create({
+                    omit: { token: true }, // the invitation is returned to the client
                     data: {
                         tenantUuid: input.tenantUuid,
                         email: input.email,
@@ -75,6 +79,7 @@ export class TenantInvitationService{
                         invitedBy: input.invitedBy,
                         expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000), // 7 days
                         storeAccess: input.storeUuids,
+                        storeRole: input.storeRole,
                     },
                 });
             });
@@ -252,18 +257,21 @@ export class TenantInvitationService{
                         },
                     });
 
-                // Store access at the store role matching the invited tenant role
-                const storeRole = STORE_ROLE_FOR_TENANT_ROLE[invitation.role];
+                // Invitations without a store role get the one matching the
+                // invited tenant role
+                const storeRole = invitation.storeRole ?? STORE_ROLE_FOR_TENANT_ROLE[invitation.role];
+                const posFlags = posFlagsForRole(storeRole);
                 for (const store of stores) {
                     await tx.userStore.upsert({
                         where: { userUuid_storeUuid: { userUuid: user.uuid, storeUuid: store.uuid } },
-                        update: { isActive: true, role: storeRole, tenantUserUuid: tenantUser.uuid },
+                        update: { isActive: true, role: storeRole, ...posFlags, tenantUserUuid: tenantUser.uuid },
                         create: {
                             userUuid: user.uuid,
                             storeUuid: store.uuid,
                             tenantUuid: invitation.tenantUuid,
                             tenantUserUuid: tenantUser.uuid,
                             role: storeRole,
+                            ...posFlags,
                             isActive: true,
                             startDate: now,
                         },

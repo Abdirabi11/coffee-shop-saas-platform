@@ -4,6 +4,7 @@ import { logWithContext } from "../../infrastructure/observability/Logger.ts";
 import {
     ensureTenantContext,
     findStoreInTenant,
+    resolveRoles,
     storeFromRequest,
     type StoreResolver,
 } from "../auth.middleware.ts";
@@ -56,6 +57,13 @@ function permissionMiddleware(permissionSlugs: string[], storeFrom?: StoreResolv
                 return res.status(404).json({ error: "STORE_NOT_FOUND", message: "Store not found" });
             }
             req.store = store;
+
+            // The owner and tenant admins administer every store of the tenant,
+            // most without an assignment there, which hasPermission needs
+            const { roles } = await resolveRoles(req, storeUuid);
+            if (roles.has("OWNER") || roles.has("TENANT_ADMIN")) {
+                return next();
+            }
 
             for (const permissionSlug of permissionSlugs) {
                 if (await PermissionManagementService.hasPermission({ userUuid, storeUuid, permissionSlug })) {

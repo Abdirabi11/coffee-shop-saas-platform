@@ -4,6 +4,8 @@ import { authenticate, authorize, authorizeStore } from "../../middlewares/auth.
 import { StoreController } from "../../controllers/store/Store.controller.ts";
 import { OnboardingController } from "../../controllers/tenant/Onboarding.controller.ts";
 import { rateLimitByUser } from "../../middlewares/rateLimitByTenant.middleware.ts";
+import { validateZod } from "../../middlewares/validateZod.ts";
+import { storePricingSchema } from "../../validators/store.validator.ts";
 
 
 
@@ -23,6 +25,8 @@ router.post("/", authorize("OWNER", "TENANT_ADMIN"), OnboardingController.create
 router.get("/:storeUuid", authorizeStore("OWNER", "ADMIN", "MANAGER"),  StoreController.getStore);
 // Profile and timezone: tenant admins, or the store's own ADMIN (as for hours)
 router.patch("/:storeUuid", authorizeStore("OWNER", "ADMIN"), OnboardingController.updateStore);
+// Tax and service charge rates, for new orders
+router.patch("/:storeUuid/pricing", authorizeStore("OWNER", "ADMIN"), validateZod(storePricingSchema), StoreController.updatePricing);
 router.get("/:storeUuid/hours/status/public", StoreController.getOpenStatus);
 
  

@@ -6,6 +6,7 @@ import { TenantInvitationService } from "../../services/tenant/TenantInvitation.
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
 import {
     RoleAssignmentError,
+    assertCanAssignStoreRole,
     assertCanAssignTenantRole,
     assertCanModifyTenantMember,
     assertStoreInTenant,
@@ -46,29 +47,27 @@ export class TenantStaffController {
     }
  
     // POST /tenant/staff/invite
+    // Body (inviteStaffSchema): { email, role, storeUuids?, storeRole? }
     static async inviteStaff(req: Request, res: Response) {
         try {
             const tenantUuid = req.tenant!.uuid;
-            const user = (req as any).user;
-            const { email, role, storeUuids } = req.body;
- 
-            if (!email || !role) {
-                return res.status(400).json({ success: false, error: "EMAIL_AND_ROLE_REQUIRED" });
-            }
+            const { email, role, storeUuids, storeRole } = req.body;
 
             // Only roles below the caller's own (see roleHierarchy), and only
             // stores of this tenant
             assertCanAssignTenantRole(req, role);
-            for (const storeUuid of storeUuids || []) {
+            for (const storeUuid of storeUuids) {
                 await assertStoreInTenant(req, storeUuid);
+                if (storeRole) await assertCanAssignStoreRole(req, storeUuid, storeRole);
             }
  
             const invitation = await TenantInvitationService.inviteUser({
                 tenantUuid,
                 email,
                 role,
-                storeUuids: storeUuids || [],
-                invitedBy: user.userUuid,
+                storeUuids,
+                storeRole,
+                invitedBy: req.user!.userUuid,
             });
  
             return res.status(201).json({ success: true, data: invitation });
@@ -116,7 +115,7 @@ export class TenantStaffController {
         try {
             const tenantUuid = req.tenant!.uuid;
             const { staffUuid } = req.params;
-            const actor = (req as any).user;
+            const actor = req.user!;
 
             const target = await findTenantMember(req, { uuid: staffUuid });
             assertCanModifyTenantMember(req, target);
@@ -154,7 +153,7 @@ export class TenantStaffController {
     static async revokeInvitation(req: Request, res: Response) {
         try {
             const { invitationUuid } = req.params;
-            const user = (req as any).user;
+            const user = req.user!;
  
             await TenantInvitationService.revokeInvitation({
                 invitationUuid,
