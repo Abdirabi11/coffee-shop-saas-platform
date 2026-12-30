@@ -2433,6 +2433,8 @@ model TenantInvitation {
 
   // Store access
   storeAccess Json? // Array of store UUIDs
+  // Role at each of those stores; null = derived from the tenant role
+  storeRole   StoreRole?
 
   // Invitation tracking
   invitedBy  String

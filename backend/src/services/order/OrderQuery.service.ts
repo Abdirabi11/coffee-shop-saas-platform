@@ -39,6 +39,22 @@ const safePaymentSelect = {
     createdAt: true,
 } satisfies Prisma.PaymentSelect;
 
+// Never `refunds: true`: the row holds the provider's raw result. `reason`
+// and `failureReason` are staff and provider free text, so they stay out too.
+const safeRefundSelect = {
+    uuid: true,
+    paymentUuid: true,
+    type: true,
+    status: true,
+    provider: true,
+    amount: true,
+    currency: true,
+    requestedAt: true,
+    approvedAt: true,
+    processedAt: true,
+    failedAt: true,
+} satisfies Prisma.RefundSelect;
+
 export class OrderQueryService{
     static async getByUuid(input: {
         tenantUuid: string;
@@ -57,7 +73,7 @@ export class OrderQueryService{
                     },
                 },
                 payments: { select: safePaymentSelect },
-                refunds: true,
+                refunds: { select: safeRefundSelect },
                 statusHistory: input.includeHistory
                     ? {
                         orderBy: { createdAt: "desc" },

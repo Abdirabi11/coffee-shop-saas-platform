@@ -6,7 +6,7 @@
 // Covers: who may move and who may cancel an order; a double tap changes
 // nothing twice; GET /api/kitchen tickets (roles, tenant and store isolation,
 // order, filter, no contact data or prices); full orders
-// never carry the customer's PIN, password or OTP, or the payment's gateway data; the REST ticket equals the
+// never carry the customer's PIN, password or OTP, or gateway data of its payment and refunds; the REST ticket equals the
 // `order:new` ticket for provider and cashier payments; `subscribe` answers.
 //
 //   npx tsx scripts/test-kitchen.ts
@@ -256,8 +256,8 @@ async function run() {
     const secrets = { pinHash: "leak-pin", passwordHash: "leak-hash", password: "leak-password", otpCode: "leak-otp", resetToken: `leak-reset-${runId}` };
     await prisma.user.update({ where: { uuid: customer.userUuid }, data: { ...secrets, otpExpiresAt: new Date() } });
     const USER_FIELDS = "email,firstName,lastName,phoneNumber,uuid";
-    // ...and its payment: receipt and status fields, nothing from the gateway
-    await prisma.payment.create({
+    // ...and its payment and refund: receipt and status fields, nothing from the gateway
+    const payment = await prisma.payment.create({
         data: {
             orderUuid: guarded.uuid, storeUuid: a1.uuid, tenantUuid: a.uuid,
             amount: 425, currency: "USD", subtotal: 425, tax: 0, paymentFlow: "PROVIDER", paymentMethod: "CARD", provider: "STRIPE", status: "PAID",
@@ -265,6 +265,15 @@ async function run() {
             snapshot: { raw: "leak-snapshot" }, orderSnapshot: { raw: "leak-order-snapshot" }, pricingRules: { raw: "leak-pricing-rules" },
         },
     });
+    await prisma.refund.create({
+        data: {
+            tenantUuid: a.uuid, storeUuid: a1.uuid, orderUuid: guarded.uuid, paymentUuid: payment.uuid,
+            amount: 125, currency: "USD", type: "PARTIAL", status: "COMPLETED", provider: "STRIPE", processedAt: new Date(),
+            reason: "leak-refund-reason", providerRef: "leak-refund-ref", failureReason: "leak-refund-failure", requestedBy: "leak-refund-requester",
+            snapshot: { raw: "leak-refund-snapshot" }, metadata: { raw: "leak-refund-metadata" },
+        },
+    });
+    const REFUND_FIELDS = "amount,approvedAt,currency,failedAt,paymentUuid,processedAt,provider,requestedAt,status,type,uuid";
     const PAYMENT_FIELDS = [
         "amount", "amountTendered", "changeGiven", "createdAt", "currency", "discount", "expiresAt", "failedAt", "failureCode",
         "isPartial", "paidAt", "paymentFlow", "paymentMethod", "processedAt", "processedBy", "provider", "receiptNumber",
@@ -281,6 +290,11 @@ async function run() {
             check(`  payment fields (${where})`, Object.keys(payment ?? {}).sort().join(), PAYMENT_FIELDS);
             check(`  payment status and amount (${where})`, `${payment?.status} ${payment?.amount}`, "PAID 425");
         }
+        const refund = one.body.order?.refunds?.[0];
+        check("  refund fields (order)", Object.keys(refund ?? {}).sort().join(), REFUND_FIELDS);
+        check("  refund status and amount (order)", `${refund?.status} ${refund?.amount}`, "COMPLETED 125");
+        check("  refund has no snapshot, providerRef or metadata", !!refund && !/"(snapshot|providerRef|metadata)"/.test(JSON.stringify(refund)), true);
+        check("  refunds (list)", listed?.refunds, undefined);
         const text = JSON.stringify([one.body, many.body]);
         check("  auth or gateway secrets, by key or value", (text.match(/"(clientSecret|snapshot|orderSnapshot|providerRef|pinHash|passwordHash|password|otp\w*|resetToken\w*)"|leak-\w+/g) ?? []).join(), "");
     }
