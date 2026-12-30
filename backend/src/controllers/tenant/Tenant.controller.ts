@@ -92,7 +92,7 @@ export class TenantController {
             const data = await TenantDashboardService.getRevenueTrend(tenantUuid, {
                 dateFrom: dateFrom ? new Date(dateFrom as string) : undefined,
                 dateTo: dateTo ? new Date(dateTo as string) : undefined,
-                groupBy: (groupBy as string) || "day",
+                groupBy: groupBy === "week" || groupBy === "month" ? groupBy : "day",
             });
             return res.status(200).json({ success: true, data });
         } catch (error: any) {

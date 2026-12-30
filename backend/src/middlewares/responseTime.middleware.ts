@@ -11,11 +11,11 @@ export const responseTimeMiddleware = (
 
     // Hook into response BEFORE it sends (not after)
     const originalEnd = res.end;
-    res.end = function (...args: any[]) {
+    res.end = function (this: Response, ...args: Parameters<typeof originalEnd>) {
         const duration = Date.now() - startTime;
         res.setHeader("X-Response-Time", `${duration}ms`);
         return originalEnd.apply(this, args);
-    } as any;
+    } as typeof res.end;
 
     // Log after finish (headers already sent, just metrics)
     res.on("finish", () => {

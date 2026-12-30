@@ -49,8 +49,8 @@ export class TimeEntryService {
                     distanceFromStore = this.calculateDistance(
                         input.latitude,
                         input.longitude,
-                        store.latitude,
-                        store.longitude
+                        store.latitude.toNumber(),
+                        store.longitude.toNumber()
                     );
 
                     // Check if within 100 meters (configurable)
@@ -230,8 +230,8 @@ export class TimeEntryService {
                     distanceFromStore = this.calculateDistance(
                         input.latitude,
                         input.longitude,
-                        store.latitude,
-                        store.longitude
+                        store.latitude.toNumber(),
+                        store.longitude.toNumber()
                     );
                 }
             }

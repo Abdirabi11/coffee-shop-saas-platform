@@ -7,10 +7,11 @@ export class ProductOptionService{
         productUuid: string;
         data: any;
     }){
-        const group= await prisma.ProductOptionGroup.create({
+        const group= await prisma.productOptionGroup.create({
             data: {
                 tenantUuid: input.tenantUuid,
                 productUuid: input.productUuid,
+                optionGroupUuid: input.data.optionGroupUuid,
                 
                 name: input.data.name,
                 description: input.data.description,
@@ -49,7 +50,7 @@ export class ProductOptionService{
             },
             include: {
                 options: {
-                    where: { active: true },
+                    where: { isActive: true },
                     orderBy: { displayOrder: "asc" },
                 },
             },
@@ -177,7 +178,7 @@ export class ProductOptionService{
             },
             include: {
                 options: {
-                    where: { active: true },
+                    where: { isActive: true },
                 },
             },
         });

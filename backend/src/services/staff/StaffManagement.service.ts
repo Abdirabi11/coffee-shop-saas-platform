@@ -18,7 +18,7 @@ export class StaffManagementService {
         tenantUuid: string;
         storeUuids: string[]; // Stores they can access
         email?: string;
-        phoneNumber?: string;
+        phoneNumber: string;
         firstName: string;
         lastName: string;
         pin: string; // 4-digit PIN

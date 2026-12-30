@@ -19,6 +19,7 @@ export class MenuAnalyticsService {
         platform?: string;
         productPrice?: number;
         quantity?: number;
+        funnelStep?: string;
         metadata?: any;
     }) {
     try {
@@ -39,6 +40,7 @@ export class MenuAnalyticsService {
                 platform: input.platform as any,
                 productPrice: input.productPrice,
                 quantity: input.quantity,
+                funnelStep: input.funnelStep,
                 metadata: input.metadata || {},
             },
         });

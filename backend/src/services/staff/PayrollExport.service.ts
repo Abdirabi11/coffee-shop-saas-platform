@@ -163,7 +163,7 @@ export class PayrollExportService {
                         },
                     });
 
-                    const tipIncome = tipDistributions.reduce((sum, t) => sum + t.tipAmount, 0);
+                    const tipIncome = tipDistributions.reduce((sum, t) => sum + (t.tipAmount ?? 0), 0);
 
                     // Get commissions for this period
                     const commissions = await prisma.commission.findMany({
@@ -538,7 +538,7 @@ export class PayrollExportService {
             column.width = 15;
         });
 
-        return await workbook.xlsx.writeBuffer() as Buffer;
+        return Buffer.from(await workbook.xlsx.writeBuffer());
     }
 
     //Main export function

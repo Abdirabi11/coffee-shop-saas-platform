@@ -41,15 +41,15 @@ export const webhookSignatureGuard = async (
     //   process.env.STRIPE_WEBHOOK_SECRET!
     // );
 
-    const event = await WebhookVerifier.verify({
+    if (!req.rawBody) throw new Error("RAW_BODY_MISSING");
+
+    // Nothing downstream reads the event from here: the handler parses it again
+    await WebhookVerifier.verify({
       provider,
       signature,
       rawBody: req.rawBody,
     });
 
-    // Attaching verified event to request for use in controller
-    (req as any).webhookEvent = event;
-  
     next();
   } catch (error: any) {
     logWithContext("error", "Webhook signature verification failed", {

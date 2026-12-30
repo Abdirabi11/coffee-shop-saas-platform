@@ -33,9 +33,9 @@ export class WebhookVerifier {
     };
 
     try {
-      const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, {
-        apiVersion: "2024-11-20.acacia",
-      });
+      // No apiVersion: constructEvent only checks the signature and parses the
+      // body. The event's shape follows the webhook endpoint's own version.
+      const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!);
 
       // Use Stripe's built-in verification (best practice)
       const event = stripe.webhooks.constructEvent(

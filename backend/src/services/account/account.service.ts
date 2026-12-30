@@ -27,7 +27,7 @@ export class AccountService {
             await prisma.adminAlert.create({
                 data: {
                     tenantUuid: tenantUser.tenantUuid,
-                    alertType: "ACCOUNT_PAYMENT_LOCKED",
+                    alertType: "FRAUD_DETECTED",
                     category: "SECURITY",
                     level: "CRITICAL",
                     priority: "HIGH",

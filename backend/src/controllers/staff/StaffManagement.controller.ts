@@ -63,6 +63,12 @@ export class StaffManagementController {
                 await assertCanAssignStoreRole(req, storeUuid, (storeRoles || {})[storeUuid] || "CASHIER");
             }
 
+            if (!phoneNumber) {
+                throw new AppError(400, "VALIDATION_ERROR", "Phone number is required", [
+                    { field: "phoneNumber", message: "Phone number is required" },
+                ]);
+            }
+
             const user = await StaffManagementService.createStaff({
                 tenantUuid,
                 storeUuids,
@@ -95,6 +101,7 @@ export class StaffManagementController {
             if (error instanceof RoleAssignmentError) {
                 return res.status(error.status).json({ error: error.code });
             }
+            if (error instanceof AppError) throw error;
             const limited = planLimitErrorResponse(res, error);
             if (limited) return limited;
             logWithContext("error", "[StaffManagement] Create staff failed", {
