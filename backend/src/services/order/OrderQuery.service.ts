@@ -1,4 +1,15 @@
+import type { Prisma } from "@prisma/client";
 import prisma from "../../config/prisma.ts"
+
+// The customer as these responses show them. Never `user: true`: the row
+// holds the PIN and password hashes, the OTP and the reset token.
+const safeUserSelect = {
+    uuid: true,
+    firstName: true,
+    lastName: true,
+    email: true,
+    phoneNumber: true,
+} satisfies Prisma.UserSelect;
 
 export class OrderQueryService{
     static async getByUuid(input: {
@@ -25,7 +36,7 @@ export class OrderQueryService{
                     }
                     : false,
                 tenantUser: {
-                    include: { user: true },
+                    include: { user: { select: safeUserSelect } },
                 },
                 store: true,
             },
@@ -105,7 +116,7 @@ export class OrderQueryService{
                     },
                     payments: true,
                     tenantUser: {
-                        include: { user: true },
+                        include: { user: { select: safeUserSelect } },
                     },
                 },
                 orderBy: { createdAt: "desc" },

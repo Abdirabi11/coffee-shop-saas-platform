@@ -5,7 +5,8 @@
 //
 // Covers: who may move and who may cancel an order; a double tap changes
 // nothing twice; GET /api/kitchen tickets (roles, tenant and store isolation,
-// order, filter, no contact data or prices); the REST ticket equals the
+// order, filter, no contact data or prices); full orders
+// never carry the customer's PIN, password or OTP; the REST ticket equals the
 // `order:new` ticket for provider and cashier payments; `subscribe` answers.
 //
 //   npx tsx scripts/test-kitchen.ts
@@ -249,6 +250,20 @@ async function run() {
             statuses.push((await call("GET", `/api/order${path}`, who.token)).status);
         }
         check(`${name}: order, timeline, active`, statuses.join(), [expected, expected, expected].join());
+    }
+
+    // The order embeds its customer's user record: identity only, no secrets
+    const secrets = { pinHash: "leak-pin", passwordHash: "leak-hash", password: "leak-password", otpCode: "leak-otp", resetToken: `leak-reset-${runId}` };
+    await prisma.user.update({ where: { uuid: customer.userUuid }, data: { ...secrets, otpExpiresAt: new Date() } });
+    const USER_FIELDS = "email,firstName,lastName,phoneNumber,uuid";
+    for (const [name, who] of [["supervisor", supervisor], ["cashier", cashier], ["the customer", customer]] as const) {
+        const one = await call("GET", `/api/order/${guarded.uuid}`, who.token);
+        const many = await call("GET", `/api/order?storeUuid=${a1.uuid}`, who.token);
+        const users = [one.body.order?.tenantUser?.user, ...(many.body.orders ?? []).map((o: any) => o.tenantUser?.user)];
+        check(`${name}: order and list load`, `${one.status},${many.status},${users.length > 1}`, "200,200,true");
+        check("  user fields", [...new Set(users.map((u) => Object.keys(u ?? {}).sort().join()))].join(" | "), USER_FIELDS);
+        const text = JSON.stringify([one.body, many.body]);
+        check("  auth secrets, by key or value", (text.match(/"(pinHash|passwordHash|password|otp\w*|resetToken\w*)"|leak-\w+/g) ?? []).join(), "");
     }
 
     console.log("\n5. Tickets over REST and socket");
