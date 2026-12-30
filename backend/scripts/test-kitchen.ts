@@ -6,7 +6,7 @@
 // Covers: who may move and who may cancel an order; a double tap changes
 // nothing twice; GET /api/kitchen tickets (roles, tenant and store isolation,
 // order, filter, no contact data or prices); full orders
-// never carry the customer's PIN, password or OTP; the REST ticket equals the
+// never carry the customer's PIN, password or OTP, or the payment's gateway data; the REST ticket equals the
 // `order:new` ticket for provider and cashier payments; `subscribe` answers.
 //
 //   npx tsx scripts/test-kitchen.ts
@@ -256,14 +256,33 @@ async function run() {
     const secrets = { pinHash: "leak-pin", passwordHash: "leak-hash", password: "leak-password", otpCode: "leak-otp", resetToken: `leak-reset-${runId}` };
     await prisma.user.update({ where: { uuid: customer.userUuid }, data: { ...secrets, otpExpiresAt: new Date() } });
     const USER_FIELDS = "email,firstName,lastName,phoneNumber,uuid";
+    // ...and its payment: receipt and status fields, nothing from the gateway
+    await prisma.payment.create({
+        data: {
+            orderUuid: guarded.uuid, storeUuid: a1.uuid, tenantUuid: a.uuid,
+            amount: 425, currency: "USD", subtotal: 425, tax: 0, paymentFlow: "PROVIDER", paymentMethod: "CARD", provider: "STRIPE", status: "PAID",
+            clientSecret: "leak-client-secret", providerRef: "leak-provider-ref", lastError: "leak-last-error", ipAddress: "leak-ip",
+            snapshot: { raw: "leak-snapshot" }, orderSnapshot: { raw: "leak-order-snapshot" }, pricingRules: { raw: "leak-pricing-rules" },
+        },
+    });
+    const PAYMENT_FIELDS = [
+        "amount", "amountTendered", "changeGiven", "createdAt", "currency", "discount", "expiresAt", "failedAt", "failureCode",
+        "isPartial", "paidAt", "paymentFlow", "paymentMethod", "processedAt", "processedBy", "provider", "receiptNumber",
+        "status", "subtotal", "tax", "uuid", "voidedAt",
+    ].join();
     for (const [name, who] of [["supervisor", supervisor], ["cashier", cashier], ["the customer", customer]] as const) {
         const one = await call("GET", `/api/order/${guarded.uuid}`, who.token);
         const many = await call("GET", `/api/order?storeUuid=${a1.uuid}`, who.token);
         const users = [one.body.order?.tenantUser?.user, ...(many.body.orders ?? []).map((o: any) => o.tenantUser?.user)];
         check(`${name}: order and list load`, `${one.status},${many.status},${users.length > 1}`, "200,200,true");
         check("  user fields", [...new Set(users.map((u) => Object.keys(u ?? {}).sort().join()))].join(" | "), USER_FIELDS);
+        const listed = (many.body.orders ?? []).find((o: any) => o.uuid === guarded.uuid);
+        for (const [where, payment] of [["order", one.body.order?.payments?.[0]], ["list", listed?.payments?.[0]]] as const) {
+            check(`  payment fields (${where})`, Object.keys(payment ?? {}).sort().join(), PAYMENT_FIELDS);
+            check(`  payment status and amount (${where})`, `${payment?.status} ${payment?.amount}`, "PAID 425");
+        }
         const text = JSON.stringify([one.body, many.body]);
-        check("  auth secrets, by key or value", (text.match(/"(pinHash|passwordHash|password|otp\w*|resetToken\w*)"|leak-\w+/g) ?? []).join(), "");
+        check("  auth or gateway secrets, by key or value", (text.match(/"(clientSecret|snapshot|orderSnapshot|providerRef|pinHash|passwordHash|password|otp\w*|resetToken\w*)"|leak-\w+/g) ?? []).join(), "");
     }
 
     console.log("\n5. Tickets over REST and socket");
