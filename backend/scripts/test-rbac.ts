@@ -51,7 +51,7 @@ const { default: financialRoutes } = await import("../src/routes/payment/Financi
 const { default: menuAdminRoutes } = await import("../src/routes/menu/menuAdmin.routes.ts");
 const { default: webhookAdminRoutes } = await import("../src/routes/webhooks/webhookAdmin.routes.ts");
 const { default: invitationRoutes } = await import("../src/routes/tenant/invitation.routes.ts");
-const { default: bcryptjs } = await import("bcryptjs");
+const { default: bcrypt } = await import("bcrypt");
 
 let failures = 0;
 function check(label: string, actual: unknown, expected: unknown) {
@@ -982,7 +982,7 @@ async function main() {
         check("  ...response has no password hash", JSON.stringify(accepted.body).includes("passwordHash") || JSON.stringify(accepted.body).includes("$2"), false);
         const invitee = await prisma.user.findUniqueOrThrow({ where: { email: email1 } });
         check("  ...password stored hashed (bcrypt)", invitee.passwordHash?.startsWith("$2") === true && invitee.password === null, true);
-        check("  ...login hash check accepts it", await bcryptjs.compare("Brew-Strong-42", invitee.passwordHash!), true);
+        check("  ...login hash check accepts it", await bcrypt.compare("Brew-Strong-42", invitee.passwordHash!), true);
         const inviteeMember = await prisma.tenantUser.findUniqueOrThrow({ where: { tenantUuid_userUuid: { tenantUuid: ctx.tA.uuid, userUuid: invitee.uuid } } });
         check("  ...tenant membership with the invited role", inviteeMember.role, "REGIONAL_MANAGER");
         const inviteeStore = await prisma.userStore.findUniqueOrThrow({ where: { userUuid_storeUuid: { userUuid: invitee.uuid, storeUuid: ctx.a1.uuid } } });

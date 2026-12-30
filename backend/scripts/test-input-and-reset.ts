@@ -28,7 +28,7 @@ process.env.STRIPE_WEBHOOK_SECRET = "whsec_local_test";
 
 const { default: express } = await import("express");
 const { default: cookieParser } = await import("cookie-parser");
-const { default: bcryptjs } = await import("bcryptjs");
+const { default: bcrypt } = await import("bcrypt");
 const { default: validator } = await import("validator");
 const { default: Stripe } = await import("stripe");
 const { default: prisma } = await import("../src/config/prisma.ts");
@@ -167,11 +167,11 @@ async function main() {
 
         console.log("\nPasswords hashed while input was escaped");
         const raw = "a&b/c'd";
-        const legacy = await admin("Legacy", { passwordHash: await bcryptjs.hash(validator.escape(raw).trim(), 4) });
+        const legacy = await admin("Legacy", { passwordHash: await bcrypt.hash(validator.escape(raw).trim(), 4) });
         check("wrong password", (await login(legacy.email!, "a&b/c'x")).status, 401);
         check("first login with the raw password", (await login(legacy.email!, raw)).status, 200);
         const rehashed = (await find(legacy.uuid)).passwordHash!;
-        check("  ...rehashed from the raw password", rehashed !== legacy.passwordHash && (await bcryptjs.compare(raw, rehashed)), true);
+        check("  ...rehashed from the raw password", rehashed !== legacy.passwordHash && (await bcrypt.compare(raw, rehashed)), true);
         check("second login", (await login(legacy.email!, raw)).status, 200);
         check("  ...hash left alone", (await find(legacy.uuid)).passwordHash === rehashed, true);
         const legacy2 = await admin("LegacyChange", { passwordHash: legacy.passwordHash });
@@ -181,7 +181,7 @@ async function main() {
         check("  ...new password logs in", (await login(legacy2.email!, "New/Brew&43")).status, 200);
 
         console.log("\nForgot and reset password");
-        const oldHash = await bcryptjs.hash("Old-Brew-42", 4);
+        const oldHash = await bcrypt.hash("Old-Brew-42", 4);
         // Both columns set, as an account from before passwordHash would have
         const r = await admin("Reset", { passwordHash: oldHash, password: oldHash, failedLoginAttempts: 4 });
         const forgot = (email: unknown) => post("/api/auth/password/forgot", { email });

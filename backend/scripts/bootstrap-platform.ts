@@ -11,7 +11,7 @@ import "dotenv/config";
 import { createInterface } from "node:readline/promises";
 import { pathToFileURL } from "node:url";
 import { Prisma, PrismaClient, type PlanTier } from "@prisma/client";
-import bcrypt from "bcryptjs";
+import bcrypt from "bcrypt";
 import { z } from "zod";
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
