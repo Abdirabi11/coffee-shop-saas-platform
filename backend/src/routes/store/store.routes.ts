@@ -3,7 +3,7 @@ import { requireTenantContext } from "../../middlewares/requireTenantContext.mid
 import { authenticate, authorize, authorizeStore } from "../../middlewares/auth.middleware.ts";
 import { StoreController } from "../../controllers/store/Store.controller.ts";
 import { OnboardingController } from "../../controllers/tenant/Onboarding.controller.ts";
-import { rateLimitByIP } from "../../middlewares/menu/Ratelimitbyip.middleware.ts";
+import { rateLimitByUser } from "../../middlewares/rateLimitByTenant.middleware.ts";
 
 
 
@@ -12,7 +12,7 @@ const router = express.Router();
 // All store routes require auth + tenant context
 router.use(authenticate);
 router.use(requireTenantContext);
-router.use(rateLimitByIP({ points: 60, duration: 60 }));
+router.use(rateLimitByUser({ points: 120, duration: 60, keyPrefix: "store" }));
  
 // ─── Store List & Info ──────────────────────────────────────
 // Tenant-wide list: tenant-level roles only (authorize). Everything under

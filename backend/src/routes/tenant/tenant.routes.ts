@@ -2,6 +2,7 @@ import express from "express"
 import { requireTenantContext } from "../../middlewares/requireTenantContext.middleware.ts";
 import { authenticate, authorize } from "../../middlewares/auth.middleware.ts";
 import { rateLimitByIP } from "../../middlewares/menu/Ratelimitbyip.middleware.ts";
+import { rateLimitByUser } from "../../middlewares/rateLimitByTenant.middleware.ts";
 import { TenantController } from "../../controllers/tenant/Tenant.controller.ts";
 import { TenantSecurityController } from "../../controllers/tenant/TenantSecurity.controller.ts";
 import { TenantStaffController } from "../../controllers/tenant/TenantStaff.controller.ts";
@@ -18,7 +19,7 @@ router.use(authenticate);
 router.post("/", rateLimitByIP({ points: 5, duration: 3600 }), OnboardingController.createTenant);
 
 router.use(requireTenantContext);
-router.use(rateLimitByIP({ points: 60, duration: 60 }));
+router.use(rateLimitByUser({ points: 120, duration: 60, keyPrefix: "tenant" }));
  
 // ─── Dashboard (ADMIN, MANAGER) ────────────────────────────
 router.get("/dashboard", authorize("OWNER", "ADMIN", "MANAGER"), TenantController.getDashboard);

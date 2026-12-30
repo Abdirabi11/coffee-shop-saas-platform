@@ -13,6 +13,7 @@ import menuRoutes from "./routes/menu/menu.routes.ts"
 import menuAdminRoutes from "./routes/menu/menuAdmin.routes.ts";
 import staffRoutes from "./routes/staff/staff.routes.ts";
 import orderRoutes from "./routes/order/order.routes.ts"
+import kitchenRoutes from "./routes/kitchen/kitchen.routes.ts";
 import paymentRoutes from "./routes/payment/Payment.routes.ts";
 import cashierPaymentRoutes from "./routes/payment/CashierPayment.routes.ts";
 import financialRoutes from "./routes/payment/Financial.routes.ts";
@@ -132,6 +133,7 @@ app.use("/api/menu", menuRoutes);
 app.use("/api/admin/menu", menuAdminRoutes);
 app.use("/api/staff", staffRoutes);
 app.use("/api/order", orderRoutes);
+app.use("/api/kitchen", kitchenRoutes);
 app.use("/api/payments", paymentRoutes);
 app.use("/api/cashier", cashierPaymentRoutes);
 app.use("/api/financial", financialRoutes);

@@ -14,7 +14,7 @@ import { MenuAnalyticsController } from "../../controllers/menu/Menuanalytics.co
 const router= express.Router();
 
 // ─── IP Rate Limit for all public routes
-router.use(rateLimitByIP({ points: 60, duration: 60 }));
+router.use(rateLimitByIP({ points: 300, duration: 60 }));
 
 // ─── Public Menu Routes
 router.get(
