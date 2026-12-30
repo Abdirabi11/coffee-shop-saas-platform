@@ -142,7 +142,7 @@ async function main() {
     };
     const mark = (refundUuid: string) => RefundService.markCardRefunded({ tenantUuid: ctx.tenant.uuid, refundUuid, markedBy: manager.user.uuid });
     const request = (orderUuid: string, amount?: number) =>
-        RefundService.requestRefund({ orderUuid, amount, reason: "Test refund", requestedBy: manager.user.uuid });
+        RefundService.requestRefund({ tenantUuid: ctx.tenant.uuid, orderUuid, amount, reason: "Test refund", requestedBy: manager.user.uuid });
 
     try {
         // ── 1. Card-terminal refunds ──

@@ -9,6 +9,7 @@ import { PaymentProviderAdapter } from "../../infrastructure/payments/providers/
 import { RiskPolicyEnforcer } from "../fraud/riskPolicyEnforcer.service.ts";
 import { PaymentRestrictionService } from "./PaymentRestriction.service.ts";
 import { CashDrawerService } from "../staff/CashDrawer.service.ts";
+import { DailyReconciliationService } from "./DailyReconciliation.service.ts";
 
 // Refunds that count against a payment's refundable amount: paid back,
 // being sent, waiting to be paid out, or parked for approval. FAILED and
@@ -25,6 +26,45 @@ const REFUNDABLE_PAYMENT_STATUSES = new Set(["PAID", "COMPLETED", "PARTIALLY_REF
 // processRefund leave them REQUESTED until then.
 export const MANUAL_REFUND_PROVIDERS = ["CASH", "CARD_TERMINAL"];
 
+// What the refund API shows. Not the snapshot: for provider refunds it holds
+// the provider's raw answer.
+const REFUND_FIELDS = {
+    uuid: true,
+    orderUuid: true,
+    paymentUuid: true,
+    storeUuid: true,
+    amount: true,
+    currency: true,
+    type: true,
+    status: true,
+    reason: true,
+    provider: true,
+    providerRef: true,
+    requestedBy: true,
+    requestedAt: true,
+    approvedBy: true,
+    approvedAt: true,
+    processedAt: true,
+    failedAt: true,
+    failureReason: true,
+    cashDrawerUuid: true,
+    metadata: true,
+    order: { select: { orderNumber: true } },
+} as const satisfies Prisma.RefundSelect;
+
+function refundView({ metadata, order, ...refund }: Prisma.RefundGetPayload<{ select: typeof REFUND_FIELDS }>) {
+    const rejection = (metadata as { rejection?: { rejectedBy: string; rejectedAt: string; reason: string } } | null)?.rejection;
+    return { ...refund, orderNumber: order.orderNumber, rejection: rejection ?? null, nextAction: nextRefundAction(refund) };
+}
+
+// What has to happen for the money to go back; null once it's settled
+function nextRefundAction(refund: { status: RefundStatus; provider: string }) {
+    if (refund.status === "PENDING_APPROVAL") return "AWAITING_APPROVAL";
+    if (refund.status !== "REQUESTED" && refund.status !== "PROCESSING") return null;
+    if (refund.provider === "CASH") return "PAY_CASH"; // /api/cashier/refunds/:refundUuid/pay-cash
+    if (refund.provider === "CARD_TERMINAL") return "KEY_ON_TERMINAL"; // .../mark-card-refunded
+    return "AUTOMATIC"; // RefundProcessorJob sends it to the provider
+}
 
 export class RefundService{
     // Requests a refund on an order's payment, for the given amount or
@@ -37,13 +77,18 @@ export class RefundService{
     // be paid out or parked for approval), not just the completed ones. Two
     // concurrent requests queue on the lock, so the second sees the first.
     static async requestRefund(input: {
+        tenantUuid: string;
         orderUuid: string;
         amount?: number;
         reason: string;
         requestedBy: string;
     }) {
-        const order = await prisma.order.findUnique({
-            where: { uuid: input.orderUuid },
+        // Prisma drops an undefined filter: without this, a caller that lost
+        // its tenant would reach any tenant's order
+        if (!input.tenantUuid || !input.orderUuid) throw new Error("TENANT_AND_ORDER_REQUIRED");
+
+        const order = await prisma.order.findFirst({
+            where: { uuid: input.orderUuid, tenantUuid: input.tenantUuid },
             include: {
                 // Order has `payments` (Payment.orderUuid is unique, so at
                 // most one); `payment` isn't a relation and made Prisma throw
@@ -174,6 +219,58 @@ export class RefundService{
         });
     
         return refund;
+    }
+
+    // A tenant's refunds, newest first; one store's when storeUuid is given.
+    // `from` and `to` are calendar days (YYYY-MM-DD, both included) where the
+    // refund's store is, so across stores each uses its own midnight.
+    static async listRefunds(input: {
+        tenantUuid: string;
+        storeUuid?: string;
+        status?: RefundStatus;
+        orderUuid?: string;
+        from?: string;
+        to?: string;
+        cursor?: string; // uuid of the last refund of the previous page
+        limit: number;
+    }) {
+        const { tenantUuid, storeUuid, status, orderUuid, from, to, cursor, limit } = input;
+        if (!tenantUuid) throw new Error("TENANT_REQUIRED");
+
+        let days: Prisma.RefundWhereInput[] | undefined;
+        if (from || to) {
+            const stores = await prisma.store.findMany({ where: { tenantUuid, uuid: storeUuid }, select: { uuid: true, timezone: true } });
+            days = stores.map((store) => {
+                const tz = DailyReconciliationService.safeTimezone(store.timezone);
+                return {
+                    storeUuid: store.uuid,
+                    requestedAt: {
+                        gte: from && DailyReconciliationService.localDayWindow(tz, from).start,
+                        lt: to && DailyReconciliationService.localDayWindow(tz, to).end,
+                    },
+                };
+            });
+        }
+
+        const rows = await prisma.refund.findMany({
+            where: { tenantUuid, storeUuid, status, orderUuid, OR: days },
+            select: REFUND_FIELDS,
+            orderBy: [{ requestedAt: "desc" }, { uuid: "desc" }],
+            ...(cursor && { cursor: { uuid: cursor }, skip: 1 }),
+            take: limit + 1, // one more, to see whether there is a next page
+        });
+        const data = rows.slice(0, limit).map(refundView);
+        return { data, nextCursor: rows.length > limit ? data[data.length - 1].uuid : null };
+    }
+
+    static async getRefund(input: { tenantUuid: string; refundUuid: string }) {
+        if (!input.tenantUuid || !input.refundUuid) throw new Error("REFUND_NOT_FOUND");
+        const refund = await prisma.refund.findFirst({
+            where: { uuid: input.refundUuid, tenantUuid: input.tenantUuid },
+            select: REFUND_FIELDS,
+        });
+        if (!refund) throw new Error("REFUND_NOT_FOUND");
+        return refundView(refund);
     }
 
     // Locks a payment's row for the rest of the transaction and returns it

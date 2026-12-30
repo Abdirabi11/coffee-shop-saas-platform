@@ -6,8 +6,26 @@ import { logWithContext } from "../../infrastructure/observability/Logger.ts";
 import { StoreDailyMetricsService } from "../../services/Dashboards/StoreDailyMetrics.service.ts";
 import { StoreHoursService } from "../../services/store/StoreHours.service.ts";
 import { TenantOnboardingService } from "../../services/tenant/TenantOnboarding.service.ts";
+import { planLimitErrorResponse } from "../../services/billing/PlanLimit.service.ts";
+import { StoreStatusService } from "../../services/store/StoreStatus.service.ts";
 import { AppError } from "../../utils/AppError.ts";
 import { clientIp } from "../../utils/clientIp.ts";
+
+function statusChange(req: Request) {
+    // Super admins may arrive without one
+    if (!req.tenant) throw new AppError(400, "TENANT_CONTEXT_REQUIRED", "Send x-tenant-uuid to name the tenant");
+    return {
+        tenantUuid: req.tenant.uuid,
+        storeUuid: String(req.params.storeUuid),
+        changedBy: {
+            userUuid: req.user!.userUuid,
+            // A super admin acts without a membership row
+            tenantUserUuid: req.user!.globalRole === "SUPER_ADMIN" ? null : req.tenantUser!.uuid,
+        },
+        ipAddress: clientIp(req),
+        userAgent: req.get("user-agent") ?? "unknown",
+    };
+}
 
 export class StoreController {
  
@@ -264,7 +282,27 @@ export class StoreController {
         return res.status(200).json({ success: true, data });
     }
 
-    // GET /store (list all stores for tenant)
+    // POST /store/:storeUuid/deactivate
+    // Body: { reason }. 409 STORE_HAS_OPEN_WORK, with counts in details, while
+    // a drawer, an order or a time entry is open.
+    static async deactivate(req: Request, res: Response) {
+        const data = await StoreStatusService.deactivate({ ...statusChange(req), reason: req.body.reason });
+        return res.status(200).json({ success: true, data });
+    }
+
+    // POST /store/:storeUuid/reactivate
+    static async reactivate(req: Request, res: Response) {
+        try {
+            const data = await StoreStatusService.reactivate(statusChange(req));
+            return res.status(200).json({ success: true, data });
+        } catch (error: unknown) {
+            const answered = planLimitErrorResponse(res, error);
+            if (!answered) throw error;
+            return answered;
+        }
+    }
+
+    // GET /store (all of the tenant's stores; isActive is false for closed ones)
     static async listStores(req: Request, res: Response) {
         try {
             const tenantUuid = req.tenant!.uuid;
@@ -274,7 +312,10 @@ export class StoreController {
                 orderBy: { name: "asc" },
             });
  
-            return res.status(200).json({ success: true, data: stores });
+            return res.status(200).json({
+                success: true,
+                data: stores.map((store) => ({ ...store, isActive: StoreStatusService.isActive(store) })),
+            });
         } catch (error: any) {
             return res.status(500).json({ success: false, error: "FETCH_FAILED" });
         }

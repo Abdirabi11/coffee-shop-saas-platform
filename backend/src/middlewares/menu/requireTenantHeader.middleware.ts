@@ -20,7 +20,7 @@ export function requireTenantHeader(
     if (!uuidRegex.test(tenantUuid)) {
         return res.status(400).json({
             error: "INVALID_TENANT_UUID",
-            message: "x-tenant-id must be a valid UUID",
+            message: "x-tenant-uuid must be a valid UUID",
         });
     }
 

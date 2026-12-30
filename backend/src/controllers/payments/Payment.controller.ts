@@ -1,10 +1,21 @@
 import type { Request, Response } from "express";
 import { PaymentService } from "../../services/payment/payment.service.ts";
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
+import { AppError } from "../../utils/AppError.ts";
+import { startPaymentSchema } from "../../validators/payment.validator.ts";
 
 export class PaymentController {
     // POST /api/payments/start
     static async startPayment(req: Request, res: Response) {
+        const body = startPaymentSchema.safeParse(req.body ?? {});
+        if (!body.success) {
+            throw new AppError(400, "VALIDATION_ERROR", "Invalid request data", body.error.issues.map((issue) => ({
+                field: issue.path.join("."),
+                message: issue.message,
+            })));
+        }
+        const { orderUuid, provider } = body.data;
+
         try {
             // Both set by requireTenantContext. tenantUserUuid must be the
             // real membership id: the JWT has no tenantUserUuid, and an
@@ -14,15 +25,6 @@ export class PaymentController {
             const tenantUserUuid = req.tenantUser?.uuid;
             if (!tenantUuid || !tenantUserUuid) {
                 return res.status(400).json({ success: false, error: "TENANT_CONTEXT_REQUIRED" });
-            };
-
-            const { orderUuid, provider } = req.body;
-
-            if (!orderUuid || !provider) {
-                return res.status(400).json({
-                success: false,
-                error: "orderUuid and provider are required",
-                });
             };
 
             const result = await PaymentService.startPayment({

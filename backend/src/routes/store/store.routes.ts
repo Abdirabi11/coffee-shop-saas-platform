@@ -5,7 +5,7 @@ import { StoreController } from "../../controllers/store/Store.controller.ts";
 import { OnboardingController } from "../../controllers/tenant/Onboarding.controller.ts";
 import { rateLimitByUser } from "../../middlewares/rateLimitByTenant.middleware.ts";
 import { validateZod } from "../../middlewares/validateZod.ts";
-import { storePricingSchema } from "../../validators/store.validator.ts";
+import { deactivateStoreSchema, storePricingSchema } from "../../validators/store.validator.ts";
 
 
 
@@ -27,6 +27,10 @@ router.get("/:storeUuid", authorizeStore("OWNER", "ADMIN", "MANAGER"),  StoreCon
 router.patch("/:storeUuid", authorizeStore("OWNER", "ADMIN"), OnboardingController.updateStore);
 // Tax and service charge rates, for new orders
 router.patch("/:storeUuid/pricing", authorizeStore("OWNER", "ADMIN"), validateZod(storePricingSchema), StoreController.updatePricing);
+// Close for business and open again. Full login only: these take an access
+// token, and a PIN login (/api/staff/auth/pin) doesn't issue one.
+router.post("/:storeUuid/deactivate", authorizeStore("OWNER", "ADMIN"), validateZod(deactivateStoreSchema), StoreController.deactivate);
+router.post("/:storeUuid/reactivate", authorizeStore("OWNER", "ADMIN"), StoreController.reactivate);
 router.get("/:storeUuid/hours/status/public", StoreController.getOpenStatus);
 
  

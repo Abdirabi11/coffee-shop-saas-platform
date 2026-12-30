@@ -241,7 +241,7 @@ async function cashRefunds(ctx: Ctx) {
     const payment = await payCash(ctx, o.uuid, `D1-${runId}`, cashier.uuid, 800);
     await CashDrawerService.closeDrawer({ tenantUuid: ctx.tenant.uuid, drawerUuid: d1.uuid, actualCash: 1800, closedBy: cashier.uuid, actorIsSupervisor: false });
 
-    const refund = await RefundService.requestRefund({ orderUuid: o.uuid, amount: 300, reason: "Cold coffee", requestedBy: cashier.uuid });
+    const refund = await RefundService.requestRefund({ tenantUuid: ctx.tenant.uuid, orderUuid: o.uuid, amount: 300, reason: "Cold coffee", requestedBy: cashier.uuid });
     check("cash refund requested", `${refund.status} ${refund.provider}`, "REQUESTED CASH");
     await RefundService.processRefund(refund.uuid);
     check("provider processor leaves it alone", (await prisma.refund.findUniqueOrThrow({ where: { uuid: refund.uuid } })).status, "REQUESTED");

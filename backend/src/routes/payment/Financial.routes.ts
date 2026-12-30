@@ -1,4 +1,4 @@
-import express from "express"
+import express, { type RequestHandler } from "express"
 import { authenticate, authorize, authorizeOrder, storeOf, type StoreResolver } from "../../middlewares/auth.middleware.ts";
 import { requireTenantContext } from "../../middlewares/requireTenantContext.middleware.ts";
 import { ReconciliationDashboardController } from "../../controllers/dashboards/ReconciliationDashboard.controller.ts";
@@ -9,6 +9,12 @@ import { RevenueForecastController } from "../../controllers/dashboards/RevenueF
 import { FinancialReportController } from "../../controllers/dashboards/FinancialReport.controller.ts";
 import { TaxTrackingController } from "../../controllers/dashboards/TaxTracking.controller.ts";
 import { checkRole } from "../../middlewares/checkRole.middleware.ts";
+import { RefundController } from "../../controllers/payments/Refund.controller.ts";
+import { idempotencyMiddleware } from "../../middlewares/idempotency.middleware.ts";
+import { rateLimitByUser } from "../../middlewares/rateLimitByTenant.middleware.ts";
+import { rateLimitByIP } from "../../middlewares/menu/Ratelimitbyip.middleware.ts";
+import { validateZod } from "../../middlewares/validateZod.ts";
+import { listRefundsSchema, refundRejectSchema, refundRequestSchema } from "../../validators/payment.validator.ts";
 
 
 const router = express.Router();
@@ -253,4 +259,54 @@ router.get(
     SettlementController.getPending
 );
  
+// ══════════════════════════════════════════════════════════════════════════
+//  REFUNDS
+//  Paying one out at the till is under /api/cashier/refunds
+// ══════════════════════════════════════════════════════════════════════════
+
+const signedIn = [authenticate, requireTenantContext];
+
+// One store's refunds: its managers. All of the tenant's: tenant admins,
+// whatever roles the caller has at stores.
+const managerAtNamedStore = checkRole(["MANAGER", "ADMIN"]);
+const tenantAdminOnly = authorize("ADMIN", "TENANT_ADMIN");
+const refundReader: RequestHandler = (req, res, next) =>
+    (req.query.storeUuid ? managerAtNamedStore : tenantAdminOnly)(req, res, next);
+
+// The IP limit is higher: a store's devices share an address
+const refundWrites = [
+    rateLimitByIP({ points: 120, duration: 60 }),
+    ...signedIn,
+    rateLimitByUser({ points: 60, duration: 60, keyPrefix: "refund" }),
+];
+const refundStore = storeOf.record("refund", "refundUuid");
+
+router.get("/refunds", ...signedIn, validateZod(listRefundsSchema, "query"), refundReader, RefundController.list);
+router.get("/refunds/:refundUuid", ...managerAt(refundStore), RefundController.get);
+
+// Role at the order's own store
+router.post(
+    "/refunds",
+    ...refundWrites,
+    validateZod(refundRequestSchema),
+    checkRole(["SHIFT_SUPERVISOR", "MANAGER", "ADMIN"], storeOf.order("orderUuid", "body")),
+    idempotencyMiddleware,
+    RefundController.create
+);
+
+// Refunds parked for review (nextAction AWAITING_APPROVAL)
+router.post(
+    "/refunds/:refundUuid/approve",
+    ...refundWrites,
+    checkRole(["MANAGER", "ADMIN"], refundStore),
+    RefundController.approve
+);
+router.post(
+    "/refunds/:refundUuid/reject",
+    ...refundWrites,
+    checkRole(["MANAGER", "ADMIN"], refundStore),
+    validateZod(refundRejectSchema),
+    RefundController.reject
+);
+
 export default router;

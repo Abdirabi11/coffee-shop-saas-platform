@@ -7,6 +7,10 @@ const percent = z
     .max(100)
     .multipleOf(0.01, "At most 2 decimal places");
 
+export const deactivateStoreSchema = z.object({
+    reason: z.string().trim().min(3).max(500),
+});
+
 export const storePricingSchema = z
     .object({
         taxRate: percent.optional(),
