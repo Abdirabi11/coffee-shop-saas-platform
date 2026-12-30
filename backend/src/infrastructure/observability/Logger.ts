@@ -9,7 +9,7 @@ export const logger = pino({
 }); 
 
 export function logWithContext(
-    level: "info" | "warn" | "error",
+    level: "debug" | "info" | "warn" | "error",
     message: string,
     context: {
       traceId?: string;

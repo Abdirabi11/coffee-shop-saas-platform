@@ -166,7 +166,8 @@ app.use(notFoundHandler);
 app.use(errorHandler);
 
 
-startScheduler();
+if (env.RUN_JOBS) startScheduler();
+else console.log("⏸️  Scheduled jobs are off in this process (RUN_JOBS=false)");
 MetricsService.initialize();
  
 const httpServer = createServer(app);
@@ -175,5 +176,5 @@ const dashboardSocket = new DashboardSocket(httpServer);
 httpServer.listen(PORT, () => {
   console.log(`☕ Coffee API running on port ${PORT}`);
   console.log(`🔌 WebSocket ready`);
-  console.log(`🕒 Cron scheduler active`);
+  if (env.RUN_JOBS) console.log(`🕒 Cron scheduler active`);
 });
