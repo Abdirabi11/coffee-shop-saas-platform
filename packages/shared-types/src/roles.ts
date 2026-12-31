@@ -16,6 +16,16 @@ export const TenantRole = {
 } as const;
 export type TenantRole = (typeof TenantRole)[keyof typeof TenantRole];
 
+// Whether the business itself may work; only ACTIVE ones can
+export const TenantStatus = {
+    ACTIVE: "ACTIVE",
+    EXPIRED: "EXPIRED",
+    REVOKED: "REVOKED",
+    REUSED: "REUSED",
+    SUSPENDED: "SUSPENDED",
+} as const;
+export type TenantStatus = (typeof TenantStatus)[keyof typeof TenantStatus];
+
 export const StoreRole = {
     ADMIN: "ADMIN",
     MANAGER: "MANAGER",

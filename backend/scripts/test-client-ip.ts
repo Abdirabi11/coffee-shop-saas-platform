@@ -5,7 +5,8 @@
 //      X-Forwarded-For is ignored: the address is the TCP peer.
 //   2. One proxy (TRUST_PROXY_HOPS=1) - the address is the entry the proxy
 //      appended (rightmost), not the one the client wrote (leftmost).
-//   3. The login rate limit can't be dodged by changing X-Forwarded-For.
+//   3. The per-address login limit can't be dodged by changing
+//      X-Forwarded-For.
 //   4. TRUST_PROXY_HOPS is validated.
 //   5. Nothing outside utils/clientIp.ts parses X-Forwarded-For itself.
 //
@@ -65,15 +66,15 @@ try {
     check("the proxy's entry wins", await ipSeen(proxied.base, "6.6.6.6, 203.0.113.9"), "203.0.113.9");
     check("single entry from the proxy", await ipSeen(proxied.base, "203.0.113.9"), "203.0.113.9");
 
-    console.log("\n3. Login rate limit (5 per 15 min) with a new X-Forwarded-For each time, no proxy");
+    console.log("\n3. Login rate limit (60 per address per 15 min) with a new X-Forwarded-For each time, no proxy");
     const statuses: number[] = [];
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < 62; i++) {
         const res = await fetch(`${direct.base}/login`, { method: "POST", headers: { "X-Forwarded-For": `10.99.0.${i}` } });
         statuses.push(res.status);
     }
-    console.log(`    statuses: ${statuses.join(", ")}`);
-    check("attempts allowed", statuses.filter((s) => s === 200).length, 5);
-    check("then rate limited", statuses.slice(5).every((s) => s === 429), true);
+    console.log(`    last statuses: ${statuses.slice(-4).join(", ")}`);
+    check("attempts allowed", statuses.filter((s) => s === 200).length, 60);
+    check("then rate limited", statuses.slice(60).every((s) => s === 429), true);
 
     console.log("\n4. TRUST_PROXY_HOPS validation");
     const parse = (value: string | undefined) => { try { return String(trustProxyHops(value)); } catch { return "throws"; } };

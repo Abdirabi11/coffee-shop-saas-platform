@@ -127,10 +127,6 @@ export class StoreController {
             const { storeUuid } = req.params;
             const { dayOfWeek, openTime, closeTime, isClosed, is24Hours } = req.body;
  
-            if (!dayOfWeek) {
-                return res.status(400).json({ success: false, error: "DAY_OF_WEEK_REQUIRED" });
-            }
- 
             const hours = await StoreHoursService.setHours(req.tenant!.uuid, storeUuid, {
                 dayOfWeek, openTime, closeTime, isClosed, is24Hours,
             });
@@ -146,10 +142,6 @@ export class StoreController {
         try {
             const { storeUuid } = req.params;
             const { schedule } = req.body;
- 
-            if (!schedule || !Array.isArray(schedule)) {
-                return res.status(400).json({ success: false, error: "SCHEDULE_ARRAY_REQUIRED" });
-            }
  
             const results = await StoreHoursService.setBulkHours(
                 req.tenant!.uuid,
@@ -192,13 +184,9 @@ export class StoreController {
             const { storeUuid } = req.params;
             const { exceptionDate, reason, isClosed, openTime, closeTime } = req.body;
  
-            if (!exceptionDate || !reason) {
-                return res.status(400).json({ success: false, error: "DATE_AND_REASON_REQUIRED" });
-            }
- 
             const exception = await StoreHoursService.addException(req.tenant!.uuid, storeUuid, {
                 exceptionDate: new Date(exceptionDate),
-                reason, isClosed: isClosed ?? true, openTime, closeTime,
+                reason, isClosed, openTime, closeTime,
                 createdBy: req.user?.userUuid,
             });
  

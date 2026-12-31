@@ -1,6 +1,6 @@
 import { StoreRole } from "@coffee-shop/shared-types";
 import { describe, expect, it } from "vitest";
-import { inviteBody, loginResult, me, zDecimal, zMinor, zOpenEnum, zTime } from "./index.ts";
+import { invitations, inviteBody, loginResult, me, setHoursBody, zDecimal, zMinor, zOpenEnum, zTime } from "./index.ts";
 
 describe("shared pieces", () => {
     it("money is a whole number, never text", () => {
@@ -33,12 +33,29 @@ describe("answers", () => {
         expect(loginResult.safeParse({ success: true, user }).success).toBe(false);
     });
 
+    const membership = {
+        uuid: "m1", role: "STAFF", isOwner: false, tenant: { uuid: "t1", name: "Alpha", slug: "alpha", status: "ACTIVE" },
+        stores: [{ uuid: "s1", name: "North", role: "CASHIER", timezone: "Africa/Mogadishu" }],
+    };
+
     it("me leaves out what isn't declared, such as pay", () => {
         const answer = me.parse({ success: true, data: {
             uuid: "u1", phoneNumber: "+252", email: null, name: null, firstName: "Ann", lastName: "A", globalRole: "CUSTOMER", emailVerified: false, has2FA: false,
-            tenantUsers: [{ uuid: "m1", role: "STAFF", payRate: 1500, tenant: { uuid: "t1", name: "Alpha", slug: "alpha" } }],
+            tenantUsers: [{ ...membership, payRate: 1500 }],
         } });
-        expect(answer.memberships).toEqual([{ uuid: "m1", role: "STAFF", tenant: { uuid: "t1", name: "Alpha", slug: "alpha" } }]);
+        expect(answer.memberships).toEqual([membership]);
+    });
+
+    it("an invitation never carries its token on", () => {
+        const invitation = { uuid: "i1", email: "a@b.co", role: "STAFF", storeRole: "CASHIER", status: "PENDING", expiresAt: "2027-01-05T00:00:00.000Z", createdAt: "2026-12-29T00:00:00.000Z" };
+        expect(invitations.parse({ success: true, data: [{ ...invitation, storeAccess: ["s1"], token: "hash" }] })).toEqual([{ ...invitation, storeUuids: ["s1"] }]);
+    });
+
+    it("hours the server would refuse are refused first", () => {
+        const day = { dayOfWeek: "MONDAY", openTime: "08:00", closeTime: "17:00", isClosed: false, is24Hours: false };
+        const ok = (change: object) => setHoursBody.safeParse({ schedule: [{ ...day, ...change }] }).success;
+        expect([ok({}), ok({ openTime: null, closeTime: null, isClosed: true }), ok({ openTime: null, is24Hours: true })]).toEqual([true, true, true]);
+        expect([ok({ openTime: null }), ok({ closeTime: "24:00" }), ok({ openTime: "18:00", closeTime: "02:00" })]).toEqual([false, false, false]);
     });
 
     it("a store role needs a store", () => {

@@ -1,4 +1,4 @@
-import { GlobalRole, TenantRole } from "@coffee-shop/shared-types";
+import { GlobalRole, StoreRole, TenantRole, TenantStatus } from "@coffee-shop/shared-types";
 import { z } from "zod";
 import { inside, zOpenEnum } from "./common.ts";
 
@@ -29,6 +29,7 @@ export const secondFactorBody = z.object({
     isBackupCode: z.boolean().optional(),
 });
 export const changePasswordBody = z.object({ currentPassword: z.string().min(1).max(1000), newPassword });
+export const setPasswordBody = z.object({ newPassword });
 export const forgotPasswordBody = z.object({ email: z.email().max(254) });
 export const resetPasswordBody = z.object({ token: z.string().min(1).max(200), newPassword });
 
@@ -70,14 +71,19 @@ export const me = inside("data", z.object({
     globalRole: zOpenEnum(GlobalRole),
     emailVerified: z.boolean(),
     has2FA: z.boolean(),
-    // The active ones. Store roles are not here: see endpoints.staff.profile.
+    // The active ones
     tenantUsers: z.array(z.object({
         uuid: z.string(),
         role: zOpenEnum(TenantRole),
-        tenant: z.object({ uuid: z.string(), name: z.string(), slug: z.string() }),
+        isOwner: z.boolean(),
+        tenant: z.object({ uuid: z.string(), name: z.string(), slug: z.string(), status: zOpenEnum(TenantStatus) }),
+        // Every store for the owner and tenant admins, who are ADMIN at each,
+        // closed ones included; for others the ones they are assigned to
+        stores: z.array(z.object({ uuid: z.string(), name: z.string(), role: zOpenEnum(StoreRole), timezone: z.string() })),
     })),
 }).transform(({ tenantUsers, ...account }) => ({ ...account, memberships: tenantUsers })));
 export type Me = z.output<typeof me>;
+export type Membership = Me["memberships"][number];
 
 export const verifiedEmail = inside("user", z.object({ uuid: z.string(), email: z.string().nullable(), emailVerified: z.boolean() }));
 

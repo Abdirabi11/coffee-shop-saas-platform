@@ -13,6 +13,7 @@ import { EmailVerificationService } from "../../services/auth/EmailVerification.
 import { verifyPassword } from "../../services/auth/passwordHash.ts";
 import { forgotPasswordSchema, resetPasswordSchema } from "../../validators/auth.validator.ts";
 import { REFRESH_TTL_SECONDS } from "../../utils/jwt.ts";
+import { clientIp } from "../../utils/clientIp.ts";
 import type { ClientType } from "../../types/auth.types.ts";
 
  
@@ -62,6 +63,12 @@ const authErrorStatus = (error: any) => AUTH_ERRORS[error.message]?.status ?? 50
 function handleAuthError(error: any, res: Response, context: string) {
     const status = authErrorStatus(error);
     if (status < 500) {
+        // Counted in the database, over the last 15 minutes: by then at the latest
+        if (error.message === "RATE_LIMIT_EXCEEDED") {
+            const retryAfter = 15 * 60;
+            res.setHeader("Retry-After", retryAfter);
+            return res.status(status).json({ success: false, error: error.message, message: "Too many codes requested. Please try again in 15 minutes.", retryAfter });
+        }
         return res.status(status).json({ success: false, error: error.message });
     }
     
@@ -150,7 +157,7 @@ export class AuthController {
             const { phoneNumber } = req.body;
             const result = await AuthService.requestLoginOtp({
                 phoneNumber,
-                ipAddress: req.ip || "unknown",
+                ipAddress: clientIp(req),
                 userAgent: req.headers["user-agent"],
                 deviceFingerprint: (req.headers["x-fingerprint"] || req.headers["x-device-fingerprint"]) as string,
             });
@@ -177,7 +184,7 @@ export class AuthController {
         } catch (e: any) { return handleAuthError(e, res, "verifyLoginOtp"); }
     }
     
-    // POST /auth/login/password (Admin/SuperAdmin only)
+    // POST /auth/login/password
     static async loginWithPassword(req: Request, res: Response) {
         try {
             const { email, phoneNumber, password } = req.body;
@@ -331,6 +338,12 @@ export class AuthController {
     }
     
     // ── PASSWORD ───────────────────────────────────────────────────────────────
+    // POST /auth/password/set
+    static async setPassword(req: Request, res: Response) {
+        await AuthService.setPassword(req.user!.userUuid, req.body.newPassword);
+        return res.status(200).json({ success: true, message: "Password set" });
+    }
+
     // POST /auth/password/change
     static async changePassword(req: Request, res: Response) {
         try {
@@ -426,31 +439,9 @@ export class AuthController {
             const user = req.user;
             if (!user) return res.status(401).json({ success: false, error: "UNAUTHORIZED" });
         
-            const dbUser = await prisma.user.findUnique({
-                where: { uuid: user.userUuid },
-                select: {
-                    uuid: true, phoneNumber: true, email: true, name: true, firstName: true, lastName: true,
-                    globalRole: true, isVerified: true, emailVerified: true, createdAt: true,
-                    admin2FA: { select: { enabled: true } },
-                    tenantUsers: {
-                        where: { isActive: true },
-                        include: {
-                            tenant: { select: { uuid: true, name: true, slug: true } },
-                        },
-                    },
-                },
-            });
-    
-            if (!dbUser) return res.status(404).json({ success: false, error: "USER_NOT_FOUND" });
-        
-            return res.status(200).json({
-                success: true,
-                data: {
-                    ...dbUser,
-                    has2FA: dbUser.admin2FA?.enabled ?? false,
-                    admin2FA: undefined,
-                },
-            });
+            const account = await AuthService.getAccount(user.userUuid);
+            if (!account) return res.status(404).json({ success: false, error: "USER_NOT_FOUND" });
+            return res.status(200).json({ success: true, data: account });
         } catch { return res.status(500).json({ success: false, error: "FETCH_FAILED" }); }
     }
 }

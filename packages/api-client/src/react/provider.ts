@@ -51,15 +51,15 @@ export function useTenantQuery<T>(key: (keys: TenantKeys) => QueryKey, read: Fet
     });
 }
 
-export function useMyMutation<V, T>(run: (client: ApiClient, variables: V) => Promise<T>, stale: QueryKey) {
+export function useMyMutation<V, T>(run: (client: ApiClient, variables: V) => Promise<T>, ...stale: QueryKey[]) {
     const { client } = useApi();
     const queries = useQueryClient();
     return useMutation({
         mutationFn: (variables: V) => run(client, variables),
-        onSuccess: () => queries.invalidateQueries({ queryKey: stale }),
+        onSuccess: () => Promise.all(stale.map((queryKey) => queries.invalidateQueries({ queryKey }))),
     });
 }
 
-export function useTenantMutation<V, T>(run: (client: ApiClient, variables: V) => Promise<T>, stale: (keys: TenantKeys) => QueryKey) {
-    return useMyMutation(run, stale(tenantKeys(useTenantUuid() ?? "")));
+export function useTenantMutation<V, T>(run: (client: ApiClient, variables: V) => Promise<T>, stale: (keys: TenantKeys) => QueryKey, ...alsoStale: QueryKey[]) {
+    return useMyMutation(run, stale(tenantKeys(useTenantUuid() ?? "")), ...alsoStale);
 }

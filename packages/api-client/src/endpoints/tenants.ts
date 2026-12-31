@@ -17,7 +17,6 @@ export const invitations = {
 };
 
 export const staff = {
-    // Anyone may read their own: it is where someone with only store roles
-    // finds their stores
+    // Anyone may read their own
     profile: defineEndpoint({ method: "GET", path: "/api/staff/:userUuid", scope: "tenant", response: s.staffProfile }),
 };

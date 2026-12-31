@@ -13,6 +13,8 @@ export const useDevices = () => useMyQuery(myKeys.devices, (api, signal) => api.
 
 export const useRevokeSession = () =>
     useMyMutation((api, sessionUuid: string) => api.request(auth.revokeSession, { params: { sessionUuid } }), myKeys.sessions);
+export const useSetPassword = () =>
+    useMyMutation((api, body: Body<typeof auth.setPassword>) => api.request(auth.setPassword, { body }));
 // Ends that device's sessions too
 export const useRevokeDevice = () =>
     useMyMutation((api, deviceUuid: string) => api.request(auth.revokeDevice, { params: { deviceUuid } }), myKeys.all);
@@ -23,7 +25,7 @@ export const useAcceptInvitation = () =>
 
 // ── Stores ──
 
-// Tenant-level roles only; the others find theirs in useStaffProfile
+// Tenant-level roles only; everyone finds their own stores in useMe
 export const useStores = (options?: { enabled?: boolean }) =>
     useTenantQuery((keys) => keys.storeList, (api, signal) => api.request(stores.list, { signal }), options);
 export const useStore = (storeUuid: string) =>
@@ -33,10 +35,11 @@ export const useStoreHours = (storeUuid: string) =>
 export const useStoreExceptions = (storeUuid: string) =>
     useTenantQuery((keys) => keys.storeExceptions(storeUuid), (api, signal) => api.request(stores.exceptions, { params: { storeUuid }, signal }));
 
+// The account lists stores by name and timezone, so these two change it too
 export const useCreateStore = () =>
-    useTenantMutation((api, body: Body<typeof stores.create>) => api.request(stores.create, { body }), (keys) => keys.stores);
+    useTenantMutation((api, body: Body<typeof stores.create>) => api.request(stores.create, { body }), (keys) => keys.stores, myKeys.account);
 export const useUpdateStore = (storeUuid: string) =>
-    useTenantMutation((api, body: Body<typeof stores.update>) => api.request(stores.update, { params: { storeUuid }, body }), (keys) => keys.stores);
+    useTenantMutation((api, body: Body<typeof stores.update>) => api.request(stores.update, { params: { storeUuid }, body }), (keys) => keys.stores, myKeys.account);
 export const useSetStorePricing = (storeUuid: string) =>
     useTenantMutation((api, body: Body<typeof stores.setPricing>) => api.request(stores.setPricing, { params: { storeUuid }, body }), (keys) => keys.stores);
 export const useDeactivateStore = (storeUuid: string) =>

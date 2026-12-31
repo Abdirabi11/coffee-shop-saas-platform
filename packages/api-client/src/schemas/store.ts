@@ -64,6 +64,9 @@ const dayHours = z.object({
 export type DayHours = z.output<typeof dayHours>;
 // Reading always gives all seven days, from Sunday; saving, the days sent
 export const storeHours = inside("data", z.array(dayHours));
+// As the server checks: "08:00" sorts before "17:00" as text too
+const opens = (day: { openTime?: string | null; closeTime?: string | null }) =>
+    !!day.openTime && !!day.closeTime && day.openTime < day.closeTime;
 export const setHoursBody = z.object({
     schedule: z.array(z.object({
         dayOfWeek: z.enum(DayOfWeek),
@@ -72,7 +75,7 @@ export const setHoursBody = z.object({
         closeTime: zTime.nullable(),
         isClosed: z.boolean(),
         is24Hours: z.boolean(),
-    })).min(1),
+    }).refine((day) => day.isClosed || day.is24Hours || opens(day), "Enter when it opens and, later that day, closes")).min(1).max(7),
 });
 
 const exception = z.object({
@@ -88,9 +91,9 @@ export const hourExceptions = inside("data", z.array(exception));
 export const addExceptionBody = z
     .object({
         exceptionDate: zDate,
-        reason: z.string().trim().min(1),
+        reason: z.string().trim().min(1).max(200),
         isClosed: z.boolean(),
         openTime: zTime.optional(),
         closeTime: zTime.optional(),
     })
-    .refine((body) => body.isClosed || (body.openTime && body.closeTime), "Enter the hours for that day");
+    .refine((body) => body.isClosed || opens(body), "Enter when it opens and, later that day, closes");

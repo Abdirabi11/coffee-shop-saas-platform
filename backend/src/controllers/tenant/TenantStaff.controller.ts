@@ -4,6 +4,7 @@ import { planLimitErrorResponse } from "../../services/billing/PlanLimit.service
 import prisma from "../../config/prisma.ts"
 import { TenantInvitationService } from "../../services/tenant/TenantInvitation.service.ts";
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
+import { AppError } from "../../utils/AppError.ts";
 import {
     RoleAssignmentError,
     assertCanAssignStoreRole,
@@ -156,12 +157,14 @@ export class TenantStaffController {
             const user = req.user!;
  
             await TenantInvitationService.revokeInvitation({
+                tenantUuid: req.tenant!.uuid,
                 invitationUuid,
                 revokedBy: user.userUuid,
             });
  
             return res.status(200).json({ success: true, message: "Invitation revoked" });
         } catch (error: any) {
+            if (error instanceof AppError) throw error;
             return res.status(500).json({ success: false, error: "REVOKE_FAILED" });
         }
     }

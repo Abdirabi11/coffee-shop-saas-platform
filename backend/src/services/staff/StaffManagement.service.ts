@@ -44,7 +44,7 @@ export class StaffManagementService {
             // Hash password if provided
             let passwordHash: string | undefined;
             if (input.password) {
-                passwordHash = await bcrypt.hash(input.password, 10);
+                passwordHash = await bcrypt.hash(input.password, 12); // as everywhere else
             }
 
             // One transaction: the plan's staff limit (checked under the plan
@@ -58,7 +58,8 @@ export class StaffManagementService {
                 // Create user
                 const user = await tx.user.create({
                     data: {
-                        email: input.email,
+                        // Password login looks it up in lower case
+                        email: input.email?.trim().toLowerCase(),
                         phoneNumber: input.phoneNumber,
                         firstName: input.firstName,
                         lastName: input.lastName,

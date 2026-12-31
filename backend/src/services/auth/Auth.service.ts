@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import bcrypt from "bcrypt";
 import prisma from "../../config/prisma.ts"
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
 import { MetricsService } from "../../infrastructure/observability/MetricsService.ts";
@@ -11,11 +12,23 @@ import { verifyPassword } from "./passwordHash.ts";
 import { DeviceTrustService } from "../security/DeviceTrust.service.ts";
 import { TwoFactorService } from "./TwoFactor.service.ts";
 import { redis } from "../../lib/redis.ts";
+import { AppError } from "../../utils/AppError.ts";
 import { hitRateLimitWindow } from "../../lib/rateLimitWindow.ts";
 import { SessionRiskService } from "../security/SessionRisk.service.ts";
 
 const TEMP_TOKEN_TTL_SECONDS = 300;
 const MAX_2FA_ATTEMPTS = 5;
+
+// As in AuthRateLimit.middleware.ts, whose counters are gone while Redis is
+// down. Wide per address: a shop's staff share one.
+const LOGIN_CODE_WINDOW_MS = 15 * 60 * 1000;
+const MAX_LOGIN_CODES_PER_PHONE = 5;
+const MAX_LOGIN_CODES_PER_IP = 60;
+
+const PASSWORD_COST = 12;
+// Compared against when there is no password to check, so that the answer
+// takes as long as a wrong password does
+const NO_PASSWORD_HASH = bcrypt.hashSync(crypto.randomUUID(), PASSWORD_COST);
 
 export class AuthService {
  
@@ -193,14 +206,14 @@ export class AuthService {
     if (user.isBanned || user.isGloballyBanned) throw new Error("ACCOUNT_BANNED");
     if (user.lockedUntil && user.lockedUntil > new Date()) throw new Error("ACCOUNT_LOCKED");
  
-    // Rate limit per IP (10 attempts / 15 min)
-    const recentAttempts = await prisma.loginAttempt.count({
-      where: {
-        ipAddress: input.ipAddress,
-        createdAt: { gte: new Date(Date.now() - 15 * 60 * 1000) },
-      },
-    });
-    if (recentAttempts >= 10) throw new Error("RATE_LIMIT_EXCEEDED");
+    const createdAt = { gte: new Date(Date.now() - LOGIN_CODE_WINDOW_MS) };
+    const [forPhone, fromAddress] = await Promise.all([
+      prisma.loginAttempt.count({ where: { phoneNumber: input.phoneNumber, createdAt } }),
+      prisma.loginAttempt.count({ where: { ipAddress: input.ipAddress, createdAt } }),
+    ]);
+    if (forPhone >= MAX_LOGIN_CODES_PER_PHONE || fromAddress >= MAX_LOGIN_CODES_PER_IP) {
+      throw new Error("RATE_LIMIT_EXCEEDED");
+    }
  
     const otp = generateOtp();
     const hashedOtp = await hashOtp(otp);
@@ -294,28 +307,32 @@ export class AuthService {
     return this.completeLogin(user, input.req);
   }
  
+  // For anyone with a password: owners, staff and platform admins. Staff who
+  // were added by a manager never verified their phone, so that isn't asked.
   static async loginWithPassword(input: {
     email?: string;
     phoneNumber?: string;
     password: string;
     req: any;
   }) {
-    const bcrypt = await import("bcrypt");
+    // One identifier, never built from a missing value: Prisma ignores
+    // undefined filters. The rate limit counts by the same one.
+    const where = input.email
+      ? { email: input.email.toLowerCase() }
+      : input.phoneNumber
+        ? { phoneNumber: input.phoneNumber }
+        : null;
+    const user = where && await prisma.user.findUnique({ where });
+    const passwordField = user?.passwordHash || user?.password;
  
-    const user = await prisma.user.findFirst({
-      where: {
-        ...(input.email ? { email: input.email.toLowerCase() } : {}),
-        ...(input.phoneNumber ? { phoneNumber: input.phoneNumber } : {}),
-        globalRole: { in: ["SUPER_ADMIN", "ADMIN"] },
-      },
-    });
- 
-    if (!user) throw new Error("INVALID_CREDENTIALS");
+    // Unknown account, or one without a password: the same answer, in the
+    // same time, as a wrong password
+    if (!user || !passwordField) {
+      await verifyPassword(input.password, NO_PASSWORD_HASH);
+      throw new Error("INVALID_CREDENTIALS");
+    }
     if (user.isBanned || user.isGloballyBanned) throw new Error("ACCOUNT_BANNED");
     if (user.lockedUntil && user.lockedUntil > new Date()) throw new Error("ACCOUNT_LOCKED");
- 
-    const passwordField = user.passwordHash || user.password;
-    if (!passwordField) throw new Error("NO_PASSWORD_SET");
  
     const { valid, needsRehash } = await verifyPassword(input.password, passwordField);
     if (!valid) {
@@ -340,7 +357,7 @@ export class AuthService {
       // meanwhile must win
       await prisma.user.updateMany({
         where: { uuid: user.uuid, passwordHash: user.passwordHash, password: user.password },
-        data: { passwordHash: await bcrypt.hash(input.password, 12), password: null },
+        data: { passwordHash: await bcrypt.hash(input.password, PASSWORD_COST), password: null },
       });
     }
  
@@ -354,6 +371,78 @@ export class AuthService {
     }
  
     return this.completeLogin(user, input.req);
+  }
+ 
+  // A first password. Changing one goes through /auth/password/change, which
+  // asks for the current one. Other sessions go on: no credential was replaced.
+  static async setPassword(userUuid: string, newPassword: string) {
+    const passwordHash = await bcrypt.hash(newPassword, PASSWORD_COST);
+    // Conditional, so of two requests at once only one sets it
+    const { count } = await prisma.user.updateMany({
+      where: { uuid: userUuid, passwordHash: null, password: null },
+      data: { passwordHash, passwordChangedAt: new Date() },
+    });
+    if (count === 0) throw new AppError(409, "PASSWORD_ALREADY_SET", "This account already has a password");
+    logWithContext("info", "[Auth] First password set", { userUuid });
+  }
+
+  // The account, its active memberships and the stores it can open in each.
+  // Clients choose their first screen from this.
+  static async getAccount(userUuid: string) {
+    const account = await prisma.user.findUnique({
+      where: { uuid: userUuid },
+      select: {
+        uuid: true, phoneNumber: true, email: true, name: true, firstName: true, lastName: true,
+        globalRole: true, isVerified: true, emailVerified: true, createdAt: true,
+        admin2FA: { select: { enabled: true } },
+        tenantUsers: {
+          where: { isActive: true },
+          orderBy: { createdAt: "asc" },
+          select: {
+            uuid: true, role: true,
+            tenant: { select: { uuid: true, name: true, slug: true, status: true, ownerUuid: true } },
+          },
+        },
+      },
+    });
+    if (!account) return null;
+ 
+    // As resolveRoles has it: owners and tenant admins are ADMIN at every
+    // store, everyone else has the role they were given at theirs
+    const { admin2FA, tenantUsers, ...user } = account;
+    const memberships = tenantUsers.map(({ tenant: { ownerUuid, ...tenant }, ...membership }) => {
+      const isOwner = ownerUuid === user.uuid;
+      return { ...membership, isOwner, tenant, allStores: isOwner || membership.role === "TENANT_ADMIN" };
+    });
+    const tenantUuids = (allStores: boolean) => memberships.filter((m) => m.allStores === allStores).map((m) => m.tenant.uuid);
+    const store = { uuid: true, name: true, timezone: true, tenantUuid: true };
+    const [everyStore, assigned] = await Promise.all([
+      prisma.store.findMany({
+        where: { tenantUuid: { in: tenantUuids(true) }, deletedAt: null },
+        select: store,
+        orderBy: { name: "asc" },
+      }),
+      prisma.userStore.findMany({
+        where: { userUuid: user.uuid, isActive: true, tenantUuid: { in: tenantUuids(false) }, store: { deletedAt: null } },
+        select: { role: true, store: { select: store } },
+        orderBy: [{ isPrimary: "desc" }, { store: { name: "asc" } }],
+      }),
+    ]);
+    const stores = [
+      ...everyStore.map((s) => ({ ...s, role: "ADMIN" as const })),
+      ...assigned.map((a) => ({ ...a.store, role: a.role })),
+    ];
+ 
+    return {
+      ...user,
+      has2FA: admin2FA?.enabled ?? false,
+      tenantUsers: memberships.map(({ allStores: _, ...membership }) => ({
+        ...membership,
+        stores: stores
+          .filter((s) => s.tenantUuid === membership.tenant.uuid)
+          .map(({ uuid, name, role, timezone }) => ({ uuid, name, role, timezone })),
+      })),
+    };
   }
  
   static async verify2FA(input: {

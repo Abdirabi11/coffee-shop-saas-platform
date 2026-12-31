@@ -3,6 +3,7 @@ import prisma from "../../config/prisma.ts"
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
 import { storeLocalTime } from "../../utils/date.ts";
 import { StoreStatusService } from "./StoreStatus.service.ts";
+import type { DayHours } from "../../validators/store.validator.ts";
 
 
 const DAY_NAMES = ["SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"];
@@ -87,13 +88,7 @@ export class StoreHoursService {
     static async setBulkHours(
         tenantUuid: string,
         storeUuid: string,
-        schedule: Array<{
-            dayOfWeek: string;
-            openTime: string;
-            closeTime: string;
-            isClosed?: boolean;
-            is24Hours?: boolean;
-        }>
+        schedule: DayHours[]
     ) {
         const results = [];
         for (const day of schedule) {
@@ -106,20 +101,14 @@ export class StoreHoursService {
     static async setHours(
         tenantUuid: string,
         storeUuid: string,
-        data: {
-            dayOfWeek: string;
-            openTime: string;
-            closeTime: string;
-            isClosed?: boolean;
-            is24Hours?: boolean;
-        }
+        data: DayHours
     ) {
         const hours = await prisma.storeOpeningHour.upsert({
             where: {
                 tenantUuid_storeUuid_dayOfWeek_scheduleType: {
                     tenantUuid,
                     storeUuid,
-                    dayOfWeek: data.dayOfWeek as any,
+                    dayOfWeek: data.dayOfWeek,
                     scheduleType: "REGULAR",
                 },
             },
@@ -132,7 +121,7 @@ export class StoreHoursService {
             create: {
                 tenantUuid,
                 storeUuid,
-                dayOfWeek: data.dayOfWeek as any,
+                dayOfWeek: data.dayOfWeek,
                 scheduleType: "REGULAR",
                 periods: [],
                 openTime: data.openTime,
@@ -212,12 +201,17 @@ export class StoreHoursService {
     }
  
     // List upcoming exceptions
-    static async getExceptions(storeUuid: string) {
+    static async getExceptions(storeUuid: string, now = new Date()) {
+        const store = await prisma.store.findUnique({ where: { uuid: storeUuid }, select: { timezone: true } });
+        if (!store) return [];
+        // Dates are stored as UTC midnight, so today's is already past as an
+        // instant. Compare with the store's own date, as isStoreOpen does.
+        const today = new Date(`${storeLocalTime(now, store.timezone).date}T00:00:00.000Z`);
         return prisma.storeHourException.findMany({
             where: {
                 storeUuid,
                 isActive: true,
-                exceptionDate: { gte: new Date() },
+                exceptionDate: { gte: today },
             },
             orderBy: { exceptionDate: "asc" },
         });

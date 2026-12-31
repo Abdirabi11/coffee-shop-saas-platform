@@ -43,9 +43,13 @@ export const verify2FASchema = z.object({
     isBackupCode: z.boolean().optional(),
 });
 
+const newPassword = z.string().min(8, "Password must be at least 8 characters").max(1000);
+
+export const setPasswordSchema = z.object({ newPassword });
+
 export const changePasswordSchema = z.object({
     currentPassword: z.string().min(1).max(1000),
-    newPassword: z.string().min(8, "Password must be at least 8 characters").max(1000),
+    newPassword,
 });
 
 export const forgotPasswordSchema = z.object({

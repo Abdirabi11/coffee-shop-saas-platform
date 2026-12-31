@@ -3,10 +3,10 @@
 //
 //   node scripts/check-prisma-enums.ts [path/to/schema.prisma]
 import { readFileSync } from "node:fs";
-import { DayOfWeek, DrawerStatus, GlobalRole, OrderStatus, OrderType, PaymentMethod, PaymentStatus, RefundStatus, StoreRole, TenantRole } from "../src/index.ts";
+import { DayOfWeek, DrawerStatus, GlobalRole, OrderStatus, OrderType, PaymentMethod, PaymentStatus, RefundStatus, StoreRole, TenantRole, TenantStatus } from "../src/index.ts";
 
 const ours: Record<string, Record<string, string>> = {
-    DayOfWeek, DrawerStatus, GlobalRole, OrderStatus, OrderType, PaymentMethod, PaymentStatus, RefundStatus, StoreRole, TenantRole,
+    DayOfWeek, DrawerStatus, GlobalRole, OrderStatus, OrderType, PaymentMethod, PaymentStatus, RefundStatus, StoreRole, TenantRole, TenantStatus,
 };
 
 const path = process.argv[2] ?? new URL("../../../backend/prisma/schema.prisma", import.meta.url);

@@ -172,11 +172,11 @@ async function main() {
 
         const oneIp = randomIp();
         const guesses: number[] = [];
-        for (let i = 0; i < 6; i++) {
+        for (let i = 0; i < 61; i++) {
             const res = await post("/auth/login/verify", { attemptUuid: crypto.randomUUID(), code: "123456", phoneNumber: newPhone() }, { ip: oneIp });
             guesses.push(res.status);
         }
-        check("changing phoneNumber doesn't reset the per-IP limit", guesses.join(), "400,400,400,400,400,429");
+        check("changing phoneNumber doesn't reset the per-IP limit", `${guesses.slice(0, 60).every((s) => s === 400)} ${guesses[60]}`, "true 429");
 
         console.log("\nLists hold only the caller's rows");
         const loginA = await login(a, { device: deviceA });

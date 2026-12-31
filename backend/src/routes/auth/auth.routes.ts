@@ -1,5 +1,15 @@
 import express from "express"
-import { loginRateLimit, otpRateLimit, passwordChangeRateLimit, passwordResetRateLimit, tokenRotateRateLimit } from "../../middlewares/AuthRateLimit.middleware.ts";
+import {
+    externalLoginRateLimit,
+    loginRateLimit,
+    otpRateLimit,
+    otpRequestRateLimit,
+    passwordChangeRateLimit,
+    passwordForgotRateLimit,
+    passwordResetRateLimit,
+    passwordSetRateLimit,
+    tokenRotateRateLimit,
+} from "../../middlewares/AuthRateLimit.middleware.ts";
 import { AuthController } from "../../controllers/auth/Auth.controller.ts";
 import { authenticate } from "../../middlewares/auth.middleware.ts";
 import { validateZod } from "../../middlewares/validateZod.ts";
@@ -9,6 +19,7 @@ import {
     refreshTokenSchema,
     requestLoginOtpSchema,
     requestSignupOtpSchema,
+    setPasswordSchema,
     verify2FASchema,
     verifyLoginOtpSchema,
     verifySignupSchema,
@@ -20,14 +31,14 @@ const router = express.Router();
 // ── Auth Flows (public) ──────────────────────────────────────────────────────
  
 // Signup
-router.post("/auth/signup/request-otp", loginRateLimit, validateZod(requestSignupOtpSchema), AuthController.requestSignupOtp);
+router.post("/auth/signup/request-otp", otpRequestRateLimit, validateZod(requestSignupOtpSchema), AuthController.requestSignupOtp);
 router.post("/auth/signup/verify", otpRateLimit, validateZod(verifySignupSchema), AuthController.verifySignup);
  
 // Login (OTP)
-router.post("/auth/login/request-otp", loginRateLimit, validateZod(requestLoginOtpSchema), AuthController.requestLoginOtp);
+router.post("/auth/login/request-otp", otpRequestRateLimit, validateZod(requestLoginOtpSchema), AuthController.requestLoginOtp);
 router.post("/auth/login/verify", otpRateLimit, validateZod(verifyLoginOtpSchema), AuthController.verifyLoginOtp);
  
-// Login (Password — Admin/SuperAdmin only)
+// Login (Password — anyone who has one)
 router.post("/auth/login/password", loginRateLimit, validateZod(loginWithPasswordSchema), AuthController.loginWithPassword);
 
 router.post("/auth/logout", validateZod(refreshTokenSchema), AuthController.logout);
@@ -50,16 +61,18 @@ router.post("/auth/login/2fa", otpRateLimit, validateZod(verify2FASchema), AuthC
 router.post("/auth/2fa/enable", authenticate, AuthController.enable2FA);
  
 // Login (Biometric — mobile)
-router.post("/auth/login/biometric", AuthController.loginWithBiometric);
+router.post("/auth/login/biometric", externalLoginRateLimit, AuthController.loginWithBiometric);
  
 //Login (Social)
-router.post("/auth/login/google", AuthController.loginWithGoogle);
-router.post("/auth/login/apple", AuthController.loginWithApple);
+router.post("/auth/login/google", externalLoginRateLimit, AuthController.loginWithGoogle);
+router.post("/auth/login/apple", externalLoginRateLimit, AuthController.loginWithApple);
 
 // Public — token in query
 
+// First password, for an account that signs in by code, Google or Apple
+router.post("/auth/password/set", authenticate, passwordSetRateLimit, validateZod(setPasswordSchema), AuthController.setPassword);
 router.post("/auth/password/change", authenticate, passwordChangeRateLimit, validateZod(changePasswordSchema), AuthController.changePassword);
-router.post("/auth/password/forgot", passwordResetRateLimit, AuthController.forgotPassword);
+router.post("/auth/password/forgot", passwordForgotRateLimit, AuthController.forgotPassword);
 router.post("/auth/password/reset", passwordResetRateLimit, AuthController.resetPassword);
 
 

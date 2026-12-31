@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createApiClient } from "../http/client.ts";
 import { nativeAuth } from "../http/nativeAuth.ts";
+import { auth } from "./auth.ts";
 import { createSessionApi } from "./session.ts";
 
 const user = { uuid: "u1", phoneNumber: "+252", email: null, name: "Ann", role: "CUSTOMER" };
@@ -54,6 +55,17 @@ describe("session", () => {
         await session.changePassword({ currentPassword: "secret", newPassword: "longer-secret" });
         expect(client.getAccessToken()).toBe("a2");
         expect([...stored.values()]).toEqual(["r2"]);
+    });
+
+    it("a first password leaves the session as it is", async () => {
+        const { client, session, stored } = setup({
+            "/api/auth/login/password": signedIn(1),
+            "/api/auth/password/set": { body: { success: true, message: "Password set" } },
+        });
+        await session.loginWithPassword(credentials);
+        await client.request(auth.setPassword, { body: { newPassword: "longer-secret" } });
+        expect(client.getAccessToken()).toBe("a1");
+        expect([...stored.values()]).toEqual(["r1"]);
     });
 
     it("stays signed in if the other sessions could not be ended", async () => {
