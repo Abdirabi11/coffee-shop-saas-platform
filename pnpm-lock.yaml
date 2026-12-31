@@ -202,6 +202,9 @@ importers:
 
   packages/shared-types:
     devDependencies:
+      '@types/node':
+        specifier: ^25.0.3
+        version: 25.0.3
       eslint:
         specifier: 'catalog:'
         version: 10.17.0(jiti@2.6.1)

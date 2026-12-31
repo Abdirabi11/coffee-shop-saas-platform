@@ -1,0 +1,681 @@
+[
+  {
+    "name": "one item, no tax",
+    "rates": {
+      "taxRate": 0,
+      "serviceChargeRate": 0
+    },
+    "cart": [
+      {
+        "basePrice": 350,
+        "quantity": 1
+      }
+    ],
+    "expected": {
+      "subtotal": 350,
+      "taxAmount": 0,
+      "serviceCharge": 0,
+      "totalAmount": 350
+    }
+  },
+  {
+    "name": "several of one item",
+    "rates": {
+      "taxRate": 0,
+      "serviceChargeRate": 0
+    },
+    "cart": [
+      {
+        "basePrice": 350,
+        "quantity": 3
+      }
+    ],
+    "expected": {
+      "subtotal": 1050,
+      "taxAmount": 0,
+      "serviceCharge": 0,
+      "totalAmount": 1050
+    }
+  },
+  {
+    "name": "free item",
+    "rates": {
+      "taxRate": 5,
+      "serviceChargeRate": 10
+    },
+    "cart": [
+      {
+        "basePrice": 0,
+        "quantity": 1
+      }
+    ],
+    "expected": {
+      "subtotal": 0,
+      "taxAmount": 0,
+      "serviceCharge": 0,
+      "totalAmount": 0
+    }
+  },
+  {
+    "name": "one cent",
+    "rates": {
+      "taxRate": 5,
+      "serviceChargeRate": 10
+    },
+    "cart": [
+      {
+        "basePrice": 1,
+        "quantity": 1
+      }
+    ],
+    "expected": {
+      "subtotal": 1,
+      "taxAmount": 0,
+      "serviceCharge": 0,
+      "totalAmount": 1
+    }
+  },
+  {
+    "name": "modifier without a quantity",
+    "rates": {
+      "taxRate": 0,
+      "serviceChargeRate": 0
+    },
+    "cart": [
+      {
+        "basePrice": 450,
+        "quantity": 1,
+        "modifiers": [
+          {
+            "extraCost": 75
+          }
+        ]
+      }
+    ],
+    "expected": {
+      "subtotal": 525,
+      "taxAmount": 0,
+      "serviceCharge": 0,
+      "totalAmount": 525
+    }
+  },
+  {
+    "name": "modifier with a quantity",
+    "rates": {
+      "taxRate": 0,
+      "serviceChargeRate": 0
+    },
+    "cart": [
+      {
+        "basePrice": 450,
+        "quantity": 1,
+        "modifiers": [
+          {
+            "extraCost": 75,
+            "quantity": 3
+          }
+        ]
+      }
+    ],
+    "expected": {
+      "subtotal": 675,
+      "taxAmount": 0,
+      "serviceCharge": 0,
+      "totalAmount": 675
+    }
+  },
+  {
+    "name": "free modifier",
+    "rates": {
+      "taxRate": 0,
+      "serviceChargeRate": 0
+    },
+    "cart": [
+      {
+        "basePrice": 450,
+        "quantity": 1,
+        "modifiers": [
+          {
+            "extraCost": 0,
+            "quantity": 2
+          }
+        ]
+      }
+    ],
+    "expected": {
+      "subtotal": 450,
+      "taxAmount": 0,
+      "serviceCharge": 0,
+      "totalAmount": 450
+    }
+  },
+  {
+    "name": "modifiers count for each item",
+    "rates": {
+      "taxRate": 0,
+      "serviceChargeRate": 0
+    },
+    "cart": [
+      {
+        "basePrice": 450,
+        "quantity": 2,
+        "modifiers": [
+          {
+            "extraCost": 75
+          },
+          {
+            "extraCost": 50,
+            "quantity": 2
+          }
+        ]
+      }
+    ],
+    "expected": {
+      "subtotal": 1250,
+      "taxAmount": 0,
+      "serviceCharge": 0,
+      "totalAmount": 1250
+    }
+  },
+  {
+    "name": "whole percent tax",
+    "rates": {
+      "taxRate": 5,
+      "serviceChargeRate": 0
+    },
+    "cart": [
+      {
+        "basePrice": 450,
+        "quantity": 2,
+        "modifiers": [
+          {
+            "extraCost": 75
+          },
+          {
+            "extraCost": 50,
+            "quantity": 2
+          }
+        ]
+      }
+    ],
+    "expected": {
+      "subtotal": 1250,
+      "taxAmount": 63,
+      "serviceCharge": 0,
+      "totalAmount": 1313
+    }
+  },
+  {
+    "name": "tax on several lines, rounded once",
+    "rates": {
+      "taxRate": 5,
+      "serviceChargeRate": 0
+    },
+    "cart": [
+      {
+        "basePrice": 333,
+        "quantity": 1
+      },
+      {
+        "basePrice": 333,
+        "quantity": 1
+      },
+      {
+        "basePrice": 333,
+        "quantity": 1
+      }
+    ],
+    "expected": {
+      "subtotal": 999,
+      "taxAmount": 50,
+      "serviceCharge": 0,
+      "totalAmount": 1049
+    }
+  },
+  {
+    "name": "fractional tax",
+    "rates": {
+      "taxRate": 8.25,
+      "serviceChargeRate": 0
+    },
+    "cart": [
+      {
+        "basePrice": 450,
+        "quantity": 2,
+        "modifiers": [
+          {
+            "extraCost": 75
+          },
+          {
+            "extraCost": 50,
+            "quantity": 2
+          }
+        ]
+      },
+      {
+        "basePrice": 299,
+        "quantity": 1
+      }
+    ],
+    "expected": {
+      "subtotal": 1549,
+      "taxAmount": 128,
+      "serviceCharge": 0,
+      "totalAmount": 1677
+    }
+  },
+  {
+    "name": "fractional tax, small total",
+    "rates": {
+      "taxRate": 8.25,
+      "serviceChargeRate": 0
+    },
+    "cart": [
+      {
+        "basePrice": 99,
+        "quantity": 1
+      }
+    ],
+    "expected": {
+      "subtotal": 99,
+      "taxAmount": 8,
+      "serviceCharge": 0,
+      "totalAmount": 107
+    }
+  },
+  {
+    "name": "fractional tax, large total",
+    "rates": {
+      "taxRate": 8.25,
+      "serviceChargeRate": 0
+    },
+    "cart": [
+      {
+        "basePrice": 12999,
+        "quantity": 40
+      }
+    ],
+    "expected": {
+      "subtotal": 519960,
+      "taxAmount": 42897,
+      "serviceCharge": 0,
+      "totalAmount": 562857
+    }
+  },
+  {
+    "name": "two decimals in the rate",
+    "rates": {
+      "taxRate": 8.88,
+      "serviceChargeRate": 0
+    },
+    "cart": [
+      {
+        "basePrice": 1234,
+        "quantity": 3
+      }
+    ],
+    "expected": {
+      "subtotal": 3702,
+      "taxAmount": 329,
+      "serviceCharge": 0,
+      "totalAmount": 4031
+    }
+  },
+  {
+    "name": "service charge only",
+    "rates": {
+      "taxRate": 0,
+      "serviceChargeRate": 10
+    },
+    "cart": [
+      {
+        "basePrice": 450,
+        "quantity": 2,
+        "modifiers": [
+          {
+            "extraCost": 75
+          },
+          {
+            "extraCost": 50,
+            "quantity": 2
+          }
+        ]
+      }
+    ],
+    "expected": {
+      "subtotal": 1250,
+      "taxAmount": 0,
+      "serviceCharge": 125,
+      "totalAmount": 1375
+    }
+  },
+  {
+    "name": "fractional service charge",
+    "rates": {
+      "taxRate": 0,
+      "serviceChargeRate": 12.5
+    },
+    "cart": [
+      {
+        "basePrice": 333,
+        "quantity": 1
+      }
+    ],
+    "expected": {
+      "subtotal": 333,
+      "taxAmount": 0,
+      "serviceCharge": 42,
+      "totalAmount": 375
+    }
+  },
+  {
+    "name": "tax and service charge",
+    "rates": {
+      "taxRate": 5,
+      "serviceChargeRate": 10
+    },
+    "cart": [
+      {
+        "basePrice": 450,
+        "quantity": 2,
+        "modifiers": [
+          {
+            "extraCost": 75
+          },
+          {
+            "extraCost": 50,
+            "quantity": 2
+          }
+        ]
+      },
+      {
+        "basePrice": 299,
+        "quantity": 2
+      }
+    ],
+    "expected": {
+      "subtotal": 1848,
+      "taxAmount": 92,
+      "serviceCharge": 185,
+      "totalAmount": 2125
+    }
+  },
+  {
+    "name": "both fractional",
+    "rates": {
+      "taxRate": 8.25,
+      "serviceChargeRate": 12.5
+    },
+    "cart": [
+      {
+        "basePrice": 450,
+        "quantity": 2,
+        "modifiers": [
+          {
+            "extraCost": 75
+          },
+          {
+            "extraCost": 50,
+            "quantity": 2
+          }
+        ]
+      },
+      {
+        "basePrice": 299,
+        "quantity": 2
+      }
+    ],
+    "expected": {
+      "subtotal": 1848,
+      "taxAmount": 152,
+      "serviceCharge": 231,
+      "totalAmount": 2231
+    }
+  },
+  {
+    "name": "both round up",
+    "rates": {
+      "taxRate": 5,
+      "serviceChargeRate": 5
+    },
+    "cart": [
+      {
+        "basePrice": 110,
+        "quantity": 1
+      }
+    ],
+    "expected": {
+      "subtotal": 110,
+      "taxAmount": 6,
+      "serviceCharge": 6,
+      "totalAmount": 122
+    }
+  },
+  {
+    "name": "both round down",
+    "rates": {
+      "taxRate": 5,
+      "serviceChargeRate": 5
+    },
+    "cart": [
+      {
+        "basePrice": 109,
+        "quantity": 1
+      }
+    ],
+    "expected": {
+      "subtotal": 109,
+      "taxAmount": 5,
+      "serviceCharge": 5,
+      "totalAmount": 119
+    }
+  },
+  {
+    "name": "tax of exactly half a cent",
+    "rates": {
+      "taxRate": 5,
+      "serviceChargeRate": 0
+    },
+    "cart": [
+      {
+        "basePrice": 10,
+        "quantity": 1
+      }
+    ],
+    "expected": {
+      "subtotal": 10,
+      "taxAmount": 1,
+      "serviceCharge": 0,
+      "totalAmount": 11
+    }
+  },
+  {
+    "name": "half a cent above a whole",
+    "rates": {
+      "taxRate": 5,
+      "serviceChargeRate": 0
+    },
+    "cart": [
+      {
+        "basePrice": 30,
+        "quantity": 1
+      }
+    ],
+    "expected": {
+      "subtotal": 30,
+      "taxAmount": 2,
+      "serviceCharge": 0,
+      "totalAmount": 32
+    }
+  },
+  {
+    "name": "service charge of half a cent",
+    "rates": {
+      "taxRate": 0,
+      "serviceChargeRate": 2.5
+    },
+    "cart": [
+      {
+        "basePrice": 20,
+        "quantity": 1
+      }
+    ],
+    "expected": {
+      "subtotal": 20,
+      "taxAmount": 0,
+      "serviceCharge": 1,
+      "totalAmount": 21
+    }
+  },
+  {
+    "name": "half a cent at 7.5%",
+    "rates": {
+      "taxRate": 7.5,
+      "serviceChargeRate": 0
+    },
+    "cart": [
+      {
+        "basePrice": 20,
+        "quantity": 1
+      }
+    ],
+    "expected": {
+      "subtotal": 20,
+      "taxAmount": 2,
+      "serviceCharge": 0,
+      "totalAmount": 22
+    }
+  },
+  {
+    "name": "7.25% of 2.00",
+    "rates": {
+      "taxRate": 7.25,
+      "serviceChargeRate": 0
+    },
+    "cart": [
+      {
+        "basePrice": 200,
+        "quantity": 1
+      }
+    ],
+    "expected": {
+      "subtotal": 200,
+      "taxAmount": 14,
+      "serviceCharge": 0,
+      "totalAmount": 214
+    }
+  },
+  {
+    "name": "7.25% of 30.00",
+    "rates": {
+      "taxRate": 7.25,
+      "serviceChargeRate": 0
+    },
+    "cart": [
+      {
+        "basePrice": 1000,
+        "quantity": 3
+      }
+    ],
+    "expected": {
+      "subtotal": 3000,
+      "taxAmount": 217,
+      "serviceCharge": 0,
+      "totalAmount": 3217
+    }
+  },
+  {
+    "name": "1.15% service charge on 30.00",
+    "rates": {
+      "taxRate": 0,
+      "serviceChargeRate": 1.15
+    },
+    "cart": [
+      {
+        "basePrice": 3000,
+        "quantity": 1
+      }
+    ],
+    "expected": {
+      "subtotal": 3000,
+      "taxAmount": 0,
+      "serviceCharge": 35,
+      "totalAmount": 3035
+    }
+  },
+  {
+    "name": "100% tax",
+    "rates": {
+      "taxRate": 100,
+      "serviceChargeRate": 0
+    },
+    "cart": [
+      {
+        "basePrice": 123,
+        "quantity": 1
+      }
+    ],
+    "expected": {
+      "subtotal": 123,
+      "taxAmount": 123,
+      "serviceCharge": 0,
+      "totalAmount": 246
+    }
+  },
+  {
+    "name": "smallest rates",
+    "rates": {
+      "taxRate": 0.01,
+      "serviceChargeRate": 0.01
+    },
+    "cart": [
+      {
+        "basePrice": 4999,
+        "quantity": 1
+      },
+      {
+        "basePrice": 5001,
+        "quantity": 1
+      }
+    ],
+    "expected": {
+      "subtotal": 10000,
+      "taxAmount": 1,
+      "serviceCharge": 1,
+      "totalAmount": 10002
+    }
+  },
+  {
+    "name": "large order",
+    "rates": {
+      "taxRate": 5,
+      "serviceChargeRate": 10
+    },
+    "cart": [
+      {
+        "basePrice": 1250,
+        "quantity": 200,
+        "modifiers": [
+          {
+            "extraCost": 150,
+            "quantity": 2
+          }
+        ]
+      },
+      {
+        "basePrice": 999,
+        "quantity": 100
+      },
+      {
+        "basePrice": 25000,
+        "quantity": 1
+      }
+    ],
+    "expected": {
+      "subtotal": 434900,
+      "taxAmount": 21745,
+      "serviceCharge": 43490,
+      "totalAmount": 500135
+    }
+  }
+]
