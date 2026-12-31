@@ -1,0 +1,27 @@
+{
+  "name": "coffee-shop",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.19.0",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "prepare": "prisma generate --schema backend/prisma/schema.prisma",
+    "dev:api": "pnpm --filter @coffee-shop/backend --fail-if-no-match dev",
+    "dev:admin": "pnpm --filter @coffee-shop/admin --fail-if-no-match dev",
+    "dev:pos": "pnpm --filter @coffee-shop/pos --fail-if-no-match dev",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "pnpm -r lint",
+    "test": "pnpm -r test",
+    "build": "pnpm -r build"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "catalog:",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.15.1",
+    "typescript": "catalog:",
+    "typescript-eslint": "^8.79.0"
+  }
+}

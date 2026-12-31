@@ -1,0 +1,22 @@
+# One origin for the admin app and the API (docs/plan/ARCHITECTURE.md §3).
+#   SITE_ADDRESS  app.example.com, or http://localhost:8080 locally
+#   API_UPSTREAM  host:port of the backend
+#   ADMIN_ROOT    the built admin app
+
+{$SITE_ADDRESS} {
+	encode zstd gzip
+
+	handle /api/* {
+		reverse_proxy {$API_UPSTREAM}
+	}
+	handle /socket.io/* {
+		reverse_proxy {$API_UPSTREAM}
+	}
+	handle {
+		root * {$ADMIN_ROOT}
+		try_files {path} /index.html
+		file_server
+		# {hostport} is this site: only requests for SITE_ADDRESS get here
+		header Content-Security-Policy "default-src 'self'; img-src 'self' data: https://res.cloudinary.com; connect-src 'self' wss://{hostport} https://api.cloudinary.com; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"
+	}
+}

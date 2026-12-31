@@ -1,23 +1,22 @@
-node_modules
-# Keep environment variables out of version control
-.env
-
-/generated/prisma
-
-.history/
 node_modules/
-node_modules
+dist/
+coverage/
+
+# Environment variables: only the example is committed
 .env
+.env.*
+!.env.example
 
-
-/src/generated/prisma
-
-/src/generated/prisma
 .DS_Store
-
-# Database dumps/backups (staging or production data)
-*.dump
+.history/
 .claude/
+
+# Database dumps (staging or production data)
+*.dump
+
+# Local working documents
 /CLAUDE.md
 /docs/
 /backend/docs/
+
+/generated/prisma

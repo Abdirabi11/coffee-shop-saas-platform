@@ -1,0 +1,65 @@
+# Production, on one host. PostgreSQL and Redis are external: their URLs come
+# from the backend's env file.
+#
+#   export SITE_ADDRESS=app.example.com BACKEND_ENV_FILE=/etc/coffee-shop/backend.env
+#   docker compose -f infra/docker-compose.prod.yml build
+#   docker compose -f infra/docker-compose.prod.yml run --rm migrate
+#   docker compose -f infra/docker-compose.prod.yml up -d
+#
+# Build the admin app (apps/admin/dist) before the last step.
+name: coffee-shop-prod
+
+services:
+  # Exactly one instance: sockets, events and some rate limits are in memory
+  backend:
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
+    env_file: ${BACKEND_ENV_FILE:?set it to the backend env file}
+    environment:
+      NODE_ENV: production
+      PORT: "5004"
+      # Caddy. A CDN in front of it makes this 2
+      TRUST_PROXY_HOPS: "1"
+    # Reachable by Caddy only
+    expose: ["5004"]
+    volumes:
+      - backend-storage:/app/backend/storage
+    # The server lets running jobs finish for up to 25 s
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+  # Its own release step, never part of `up`
+  migrate:
+    profiles: [release]
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
+      target: release
+    env_file: ${BACKEND_ENV_FILE:?set it to the backend env file}
+
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?set it to the public hostname}
+      API_UPSTREAM: backend:5004
+      ADMIN_ROOT: /srv/apps/admin/dist
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../apps:/srv/apps:ro
+      # Certificates
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  backend-storage:
+  caddy-data:
+  caddy-config:
