@@ -1,5 +1,6 @@
 import type { Request, Response } from "express";
 import { findStoreInTenant } from "../../middlewares/auth.middleware.ts";
+import { MenuService } from "../../services/menu/menu.service.ts";
 import { PosSessionService } from "../../services/pos/PosSession.service.ts";
 import { TerminalService } from "../../services/pos/Terminal.service.ts";
 import { AppError } from "../../utils/AppError.ts";
@@ -79,6 +80,22 @@ export class PosController {
     static async lock(req: Request, res: Response) {
         await PosSessionService.lock(req.user!.posSessionUuid!);
         res.status(200).json({ success: true });
+    }
+
+    // GET /api/pos/catalog?storeUuid=  (If-None-Match: 304 when unchanged)
+    static async catalog(req: Request, res: Response) {
+        const { etag, build } = await MenuService.getPosCatalog({
+            tenantUuid: req.tenant!.uuid,
+            storeUuid: req.store!.uuid,
+        });
+        res.set({ ETag: etag, "Cache-Control": "private, no-cache" });
+        // Compression may have weakened the tag the till was given
+        const known = (req.get("if-none-match") ?? "").split(",").map((tag) => tag.trim().replace(/^W\//, ""));
+        if (known.includes(etag)) {
+            res.status(304).end();
+            return;
+        }
+        res.status(200).json({ success: true, data: await build() });
     }
 
     // GET /api/pos/drawer

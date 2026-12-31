@@ -3,6 +3,7 @@ import prisma from "../../config/prisma.ts"
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
 import { MetricsService } from "../../infrastructure/observability/MetricsService.ts";
 import { OrderSyncService } from "../../services/sync/OrderSync.service.ts";
+import { syncOrderEntrySchema } from "../../validators/sync.validator.ts";
 
 // ─── Delta pull cursor ──────────────────────────────────────────────────────
 // Rows are ordered by (updatedAt, uuid). The uuid tiebreak means a page can
@@ -73,7 +74,6 @@ function decodePullCursor(raw: string): PullCursor | null {
 }
 
 const MAX_SYNC_BATCH = 50;
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Errors that mean the order itself can't be accepted as sent (bad items,
 // unknown product, out of stock): resending won't help. Anything else
@@ -81,6 +81,7 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 const FINAL_SYNC_ERRORS = new Set([
     "ORDER_EMPTY", "TOO_MANY_ITEMS", "INVALID_ORDER_ITEM", "INVALID_MODIFIERS",
     "PRODUCT_NOT_FOUND", "OUT_OF_STOCK", "INVENTORY_NOT_FOUND", "CLIENT_ORDER_UUID_CONFLICT",
+    "OFFLINE_SALE_NOT_ALLOWED", "OFFLINE_SALE_TIME_INVALID", "ACTOR_NOT_ALLOWED",
 ]);
 
 // "INVALID_MODIFIERS: option x ..." -> "INVALID_MODIFIERS"; the pricing
@@ -113,7 +114,7 @@ export class SyncController {
     // The POS pushes the orders it created offline once it reconnects.
     // Body: { orders: [{ clientOrderUuid, storeUuid, orderType, items,
     //   status, createdAt, lastModifiedAt, totalAmount?, tableNumber?,
-    //   customerNotes?, operation? ("CREATE" default | "UPDATE") }] }
+    //   customerNotes?, operation? ("CREATE" default | "UPDATE"), offlineSale? }] }
     // Header: x-device-id (recorded with each order).
     //
     // Each order is applied on its own, in the order sent, and gets its own
@@ -122,6 +123,12 @@ export class SyncController {
     // already landed comes back REPLAYED. Prices are always the server's
     // (priceAdjusted flags a different client total). Orders are created
     // PENDING; take payment through /api/cashier/process once synced.
+    //
+    // offlineSale (syncOrder validator; POS token only) marks a cash sale that
+    // is already over, so being out of stock or off the menu doesn't refuse it.
+    // Such an order is never auto-cancelled. Pay it with offlineCapture; if it
+    // was handed over, then PATCH /api/order/:orderUuid/status through
+    // PREPARING, READY and COMPLETED, one at a time.
     //
     // 200 { results: [{ clientOrderUuid, status, ... }], summary } where status
     // is CREATED | REPLAYED | UPDATED | CONFLICT | REJECTED. A REJECTED result
@@ -149,8 +156,9 @@ export class SyncController {
         const deviceId = typeof rawDeviceId === "string" ? rawDeviceId.slice(0, 200) : "unknown";
 
         const results: SyncOrderResult[] = [];
+        const posStoreUuid = req.user?.scope === "pos" ? req.user.storeUuid : undefined;
         for (const entry of orders) {
-            results.push(await SyncController.syncOne({ tenantUuid, tenantUserUuid, userUuid, deviceId, entry, traceId }));
+            results.push(await SyncController.syncOne({ tenantUuid, tenantUserUuid, userUuid, posStoreUuid, deviceId, entry, traceId }));
         }
 
         const summary: Record<SyncOrderResult["status"], number> = {
@@ -168,18 +176,29 @@ export class SyncController {
         tenantUuid: string;
         tenantUserUuid: string;
         userUuid: string;
+        posStoreUuid?: string;
         deviceId: string;
-        entry: any;
+        entry: unknown;
         traceId: string;
     }): Promise<SyncOrderResult> {
-        const { entry } = input;
-        const clientOrderUuid = typeof entry?.clientOrderUuid === "string" ? entry.clientOrderUuid : "";
-
-        // It becomes the order's primary key, so it must be a real UUID
-        if (!UUID_PATTERN.test(clientOrderUuid)) {
-            return { clientOrderUuid, status: "REJECTED", error: "INVALID_CLIENT_ORDER_UUID", retryable: false };
+        const parsed = syncOrderEntrySchema.safeParse(input.entry);
+        if (!parsed.success) {
+            // Echoed as sent, so the device can tell which entry it was
+            const sent = (input.entry as { clientOrderUuid?: unknown } | null)?.clientOrderUuid;
+            const wrong = (field?: string) => parsed.error.issues.some((issue) => issue.path[0] === field);
+            return {
+                clientOrderUuid: typeof sent === "string" ? sent : "",
+                status: "REJECTED",
+                error: wrong("clientOrderUuid") || wrong() ? "INVALID_CLIENT_ORDER_UUID"
+                    : wrong("offlineSale") ? "INVALID_OFFLINE_SALE"
+                    : "INVALID_ORDER_ENTRY",
+                message: parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; "),
+                requiresManualReview: true,
+                retryable: false,
+            };
         }
-        const operation = entry.operation === "UPDATE" ? "UPDATE" : "CREATE";
+        const { operation, ...clientOrder } = parsed.data;
+        const { clientOrderUuid } = clientOrder;
 
         try {
             // Ownership comes from the request context; any tenantUuid /
@@ -188,9 +207,10 @@ export class SyncController {
                 tenantUuid: input.tenantUuid,
                 tenantUserUuid: input.tenantUserUuid,
                 userUuid: input.userUuid,
-                clientOrder: { ...entry, clientOrderUuid },
+                clientOrder,
                 deviceId: input.deviceId,
                 operation,
+                posStoreUuid: input.posStoreUuid,
             });
 
             if (!result.success) {
@@ -330,8 +350,6 @@ export class SyncController {
         const orderBy = [{ updatedAt: "asc" as const }, { uuid: "asc" as const }];
 
         // take = page size + 1 so we know whether another page exists
-        // TODO(schema): Order has no deviceId column, so changes from the
-        // requesting device can't be excluded yet.
         const [orders, products, payments] = await Promise.all([
             prisma.order.findMany({
                 where: { ...scope, ...cursorWhere(input.cursor.orders, input.upperBound) },

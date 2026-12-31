@@ -1,5 +1,8 @@
+import crypto from "node:crypto";
 import { getCacheVersion } from "../../infrastructure/cache/cacheVersion.ts";
+import type { Prisma } from "@prisma/client";
 import prisma from "../../config/prisma.ts"
+import { AppError } from "../../utils/AppError.ts";
 import { MetricsService } from "../../infrastructure/observability/MetricsService.ts";
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
 import { withCache } from "../../infrastructure/cache/cache.ts";
@@ -51,11 +54,92 @@ export class MenuService {
         }
     }
  
+    // Everything a till needs to sell offline: the whole menu whatever the
+    // time of day, with the schedules to apply locally (checkAvailability's
+    // rules, in the store's timezone), and how the store charges and opens.
+    // Here isAvailable is the manual switch alone, not the schedule.
+    //
+    // Returns the ETag first, so an unchanged catalog costs no menu build.
+    static async getPosCatalog(input: { tenantUuid: string; storeUuid: string }) {
+        const { tenantUuid, storeUuid } = input;
+        const store = await prisma.store.findFirst({
+            where: { uuid: storeUuid, tenantUuid },
+            select: { taxRate: true, serviceChargeRate: true, currency: true, timezone: true, updatedAt: true },
+        });
+        if (!store) throw new AppError(404, "STORE_NOT_FOUND", "Store not found");
+
+        // Exception dates are the store's calendar dates, kept as UTC midnight
+        const today = new Date(`${storeLocalTime(new Date(), store.timezone).date}T00:00:00.000Z`);
+        const [version, hours, hourExceptions] = await Promise.all([
+            getCacheVersion(`menu:${storeUuid}`),
+            prisma.storeOpeningHour.findMany({
+                where: { storeUuid, isActive: true },
+                select: { dayOfWeek: true, openTime: true, closeTime: true, isClosed: true, is24Hours: true },
+                orderBy: { dayOfWeek: "asc" },
+            }),
+            prisma.storeHourException.findMany({
+                where: {
+                    storeUuid,
+                    isActive: true,
+                    exceptionDate: { gte: today, lt: new Date(today.getTime() + 14 * 24 * 60 * 60 * 1000) },
+                },
+                select: { exceptionDate: true, name: true, isClosed: true, is24Hours: true, customHours: true },
+                orderBy: { exceptionDate: "asc" },
+            }),
+        ]);
+
+        const storeInfo = {
+            taxRate: store.taxRate.toNumber(),
+            serviceChargeRate: store.serviceChargeRate.toNumber(),
+            currency: store.currency,
+            timezone: store.timezone,
+            hours,
+            hourExceptions: hourExceptions.map(({ exceptionDate, ...e }) => ({
+                ...e, date: exceptionDate.toISOString().slice(0, 10),
+            })),
+        };
+        // Changing the hours touches neither the menu version nor the store
+        // row, so the store block is hashed as well
+        const hash = crypto.createHash("sha256")
+            .update(JSON.stringify([tenantUuid, storeUuid, version, store.updatedAt, storeInfo]))
+            .digest("hex").slice(0, 32);
+
+        return {
+            etag: `"${hash}"`,
+            build: async () => {
+                const menu = await withCache(
+                    `pos-catalog:${tenantUuid}:${storeUuid}:v${version}:${store.updatedAt.getTime()}`,
+                    300,
+                    () => this.buildMenu({ tenantUuid, storeUuid, includeUnavailable: true, withSchedules: true })
+                );
+                return { ...menu, store: storeInfo };
+            },
+        };
+    }
+
+    // The raw schedule, for the till to evaluate; the public menu has only the outcome
+    private static schedule(entity: {
+        isAvailable: boolean;
+        availableFrom: Date | null;
+        availableUntil: Date | null;
+        availableDays: string[];
+        timeSlots: Prisma.JsonValue;
+    }) {
+        return {
+            isAvailable: entity.isAvailable,
+            availableDays: entity.availableDays,
+            timeSlots: entity.timeSlots,
+            availableFrom: entity.availableFrom,
+            availableUntil: entity.availableUntil,
+        };
+    }
+
     // Build menu from database
     private static async buildMenu(input: {
         tenantUuid: string;
         storeUuid: string;
         includeUnavailable?: boolean;
+        withSchedules?: boolean; // POS catalog only
     }) {
         const now = new Date();
  
@@ -140,6 +224,7 @@ export class MenuService {
                 imageUrl: category.imageUrl,
                 order: category.order,
                 isAvailable: this.checkAvailability(category, now, local),
+                ...(input.withSchedules && this.schedule(category)),
                 products: category.products
                     .filter((product) => input.includeUnavailable || this.checkAvailability(product, now, local))
                     .map((product) => ({
@@ -149,6 +234,7 @@ export class MenuService {
                         imageUrl: product.imageUrl,
                         basePrice: product.basePrice,
                         isAvailable: this.checkAvailability(product, now, local),
+                        ...(input.withSchedules && this.schedule(product)),
                         isFeatured: product.isFeatured,
                         tags: product.tags,
                         calories: product.calories,

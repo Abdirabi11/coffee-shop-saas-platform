@@ -5,6 +5,7 @@ import { MetricsService } from "../../infrastructure/observability/MetricsServic
 
 
 type Tx = Prisma.TransactionClient;
+type Shortfall = { productUuid: string; quantity: number };
 
 // The status the stock on hand implies, as InventoryReconciliationJob computes it
 const STATUS_FROM_STOCK = Prisma.sql`(CASE
@@ -15,11 +16,14 @@ END)::"InventoryStatus"`;
 
 export class InventoryOrderService {
  
+    // allowShortfall: the goods are already sold (an offline sale), so take
+    // what there is and record the rest instead of throwing OUT_OF_STOCK
     static async reserveForOrder(input: {
         tenantUuid: string;
         storeUuid: string;
         orderUuid: string;
         items: Array<{ productUuid: string; quantity: number }>;
+        allowShortfall?: boolean;
         tx?: Tx;
     }) {
         // Lock inventory rows in a fixed order (by product) so two orders for
@@ -27,7 +31,9 @@ export class InventoryOrderService {
         const items = [...input.items].sort((a, b) => a.productUuid.localeCompare(b.productUuid));
 
         const execute = async (client: any) => {
-            for (const item of items) {
+            const short: Shortfall[] = [];
+            for (const wanted of items) {
+                const item = { ...wanted };
                 const inventory = await client.inventoryItem.findFirst({
                     where: {
                         tenantUuid: input.tenantUuid,
@@ -47,9 +53,25 @@ export class InventoryOrderService {
                         select: { trackInventory: true },
                     });
                     if (!product?.trackInventory) continue;  // ← skip, don't throw
+                    if (input.allowShortfall) {
+                        short.push(item);
+                        continue;
+                    }
                     throw new Error(`INVENTORY_NOT_FOUND: ${item.productUuid}`);
                 }
         
+                if (input.allowShortfall) {
+                    item.quantity = await this.takeable(client, inventory.uuid, wanted.quantity);
+                    const missing = wanted.quantity - item.quantity;
+                    if (missing > 0) {
+                        short.push({ productUuid: item.productUuid, quantity: missing });
+                        await this.noteShortfall(client, {
+                            ...input, inventoryItemUuid: inventory.uuid, productUuid: item.productUuid, missing,
+                        });
+                    }
+                    if (item.quantity === 0) continue;
+                }
+
                 // Check and decrement in one statement: Postgres re-evaluates
                 // availableStock >= quantity after taking the row lock, so
                 // concurrent orders can't both take the last units. Reading
@@ -116,6 +138,7 @@ export class InventoryOrderService {
                     data: { inventoryReserved: true },
                 });
             }
+            await this.alertShortfall(client, input, short);
         };
     
         if (input.tx) {
@@ -133,6 +156,79 @@ export class InventoryOrderService {
     }
  
 
+    // How much of `wanted` is available, with the row locked so it stays so
+    private static async takeable(client: Tx, inventoryItemUuid: string, wanted: number): Promise<number> {
+        const [row] = await client.$queryRaw<Array<{ availableStock: number }>>`
+            SELECT "availableStock" FROM "InventoryItem" WHERE "uuid" = ${inventoryItemUuid} FOR UPDATE
+        `;
+        return Math.min(wanted, Math.max(0, row?.availableStock ?? 0));
+    }
+
+    // Moves no stock: leaves a trace on the item of what was sold beyond it
+    private static async noteShortfall(client: Tx, input: {
+        tenantUuid: string;
+        storeUuid: string;
+        orderUuid: string;
+        inventoryItemUuid: string;
+        productUuid: string;
+        missing: number;
+    }) {
+        const { availableStock } = await client.inventoryItem.findUniqueOrThrow({
+            where: { uuid: input.inventoryItemUuid },
+            select: { availableStock: true },
+        });
+        await client.inventoryMovement.create({
+            data: {
+                tenantUuid: input.tenantUuid,
+                storeUuid: input.storeUuid,
+                inventoryItemUuid: input.inventoryItemUuid,
+                productUuid: input.productUuid,
+                type: "ADJUSTMENT",
+                quantity: 0,
+                previousStock: availableStock,
+                newStock: availableStock,
+                referenceType: "ORDER",
+                referenceUuid: input.orderUuid,
+                reason: "Offline sale exceeded recorded stock",
+                notes: `${input.missing} sold beyond the ${availableStock} on record; count this item`,
+            },
+        });
+    }
+
+    // One alert per order, however many products and whenever it is noticed
+    private static async alertShortfall(
+        client: Tx,
+        order: { tenantUuid: string; storeUuid: string; orderUuid: string },
+        short: Shortfall[]
+    ) {
+        if (short.length === 0) return;
+        const groupKey = `OFFLINE_STOCK:${order.orderUuid}`;
+        if (await client.adminAlert.findFirst({ where: { tenantUuid: order.tenantUuid, groupKey }, select: { uuid: true } })) return;
+
+        const missing = new Map<string, number>();
+        for (const { productUuid, quantity } of short) missing.set(productUuid, (missing.get(productUuid) ?? 0) + quantity);
+        const products = await client.product.findMany({
+            where: { uuid: { in: [...missing.keys()] }, tenantUuid: order.tenantUuid },
+            select: { uuid: true, name: true },
+        });
+        await client.adminAlert.create({
+            data: {
+                tenantUuid: order.tenantUuid,
+                storeUuid: order.storeUuid,
+                alertType: "INVENTORY_LOW",
+                category: "OPERATIONAL",
+                level: "WARNING",
+                title: "Offline sale exceeded recorded stock",
+                message: products.map((p) => `${p.name}: ${missing.get(p.uuid)} short`).join(", "),
+                actionRequired: "Count these items and correct their stock",
+                affectedEntity: "ORDER",
+                affectedEntityId: order.orderUuid,
+                groupKey,
+                context: { products: products.map((p) => ({ productUuid: p.uuid, missing: missing.get(p.uuid)! })) },
+            },
+        });
+    }
+
     // Commit, release and direct sale for one order take this lock first, so
     // they run one at a time and whichever comes second sees what the first
     // left behind: a payment confirmation racing the reservation expiry job
@@ -144,8 +240,9 @@ export class InventoryOrderService {
             storeUuid: string;
             status: string;
             inventoryCommitted: boolean;
+            syncSource: string;
         }>>`
-            SELECT "uuid", "tenantUuid", "storeUuid", "status"::text AS "status", "inventoryCommitted"
+            SELECT "uuid", "tenantUuid", "storeUuid", "status"::text AS "status", "inventoryCommitted", "syncSource"
             FROM "Order"
             WHERE "uuid" = ${orderUuid}
             FOR UPDATE
@@ -220,6 +317,9 @@ export class InventoryOrderService {
     // taken again here, from available stock only so other orders'
     // reservations are untouched; if it is gone the commit fails with
     // OUT_OF_STOCK rather than recording a sale that never left stock.
+    //
+    // An offline sale (syncSource CLIENT) never fails that way: the goods are
+    // gone, so it takes what is left and records the shortfall.
     static async commitForOrder(input: { orderUuid: string; tx?: Tx }) {
         if (!input.orderUuid) throw new Error("ORDER_UUID_REQUIRED");
 
@@ -254,6 +354,8 @@ export class InventoryOrderService {
 
             let committed = 0;
             let retaken = 0;
+            const offlineSale = order.syncSource === "CLIENT";
+            const short: Shortfall[] = [];
 
             for (const productUuid of productUuids) {
                 let covered = 0;
@@ -293,7 +395,7 @@ export class InventoryOrderService {
                 }
 
                 const orderedQuantity = ordered.find((o: any) => o.productUuid === productUuid)?._sum.quantity ?? 0;
-                const missing = orderedQuantity - covered;
+                let missing = orderedQuantity - covered;
                 if (missing <= 0) continue;
 
                 const inventory = await client.inventoryItem.findFirst({
@@ -307,7 +409,19 @@ export class InventoryOrderService {
                         select: { trackInventory: true },
                     });
                     if (!product?.trackInventory) continue; // untracked: there is no stock to take
+                    if (offlineSale) {
+                        short.push({ productUuid, quantity: missing });
+                        continue;
+                    }
                     throw new Error(`INVENTORY_NOT_FOUND: ${productUuid}`);
+                }
+
+                if (offlineSale) {
+                    const take = await this.takeable(client, inventory.uuid, missing);
+                    // Already noted and alerted if it was short when it synced
+                    if (take < missing) short.push({ productUuid, quantity: missing - take });
+                    if (take === 0) continue;
+                    missing = take;
                 }
 
                 // Same check-and-decrement as reserveForOrder: Postgres
@@ -344,6 +458,8 @@ export class InventoryOrderService {
 
                 retaken++;
             }
+
+            await this.alertShortfall(client, { ...order, orderUuid: order.uuid }, short);
 
             await client.order.update({
                 where: { uuid: input.orderUuid },

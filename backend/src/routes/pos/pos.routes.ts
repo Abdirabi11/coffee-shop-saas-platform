@@ -59,13 +59,15 @@ const posToken: RequestHandler = (req, _res, next) => {
 
 // No tenant check: a till can always be locked
 router.post("/lock", authenticate, posToken, PosController.lock);
-router.get(
-    "/drawer",
+// Any store role, at the token's own store
+const atTheTill = [
     authenticate,
     posToken,
     requireTenantContext,
     checkRole(Object.values(StoreRole), (req) => req.user!.storeUuid),
-    PosController.drawer
-);
+];
+router.get("/drawer", ...atTheTill, PosController.drawer);
+// requireTenantContext answers 404 for a storeUuid other than the token's
+router.get("/catalog", ...atTheTill, validateZod(listQuery, "query"), PosController.catalog);
 
 export default router;

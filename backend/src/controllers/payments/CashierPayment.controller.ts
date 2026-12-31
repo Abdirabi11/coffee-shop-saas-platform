@@ -2,6 +2,7 @@ import type { Request, Response } from "express";
 import { CashierPaymentService } from "../../services/payment/cashier/payment.cashier.service.ts";
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
 import { RefundService } from "../../services/payment/Refund.service.ts";
+import { AppError } from "../../utils/AppError.ts";
 import { correctPaymentSchema, processPaymentSchema, voidPaymentSchema } from "../../validators/payment.validator.ts";
 
  
@@ -14,7 +15,7 @@ export class CashierPaymentController {
     // POST /api/v1/payments/cashier/process
     static async processPayment(req: Request, res: Response) {
         try {
-            const staff = (req as any).user;
+            const staff = req.user;
             if (!staff) {
                 return res.status(401).json({ success: false, error: "UNAUTHORIZED" });
             };
@@ -49,7 +50,7 @@ export class CashierPaymentController {
                 tenantUuid,
                 orderUuid: parsed.data.orderUuid,
                 paymentMethod: parsed.data.paymentMethod,
-                amount: parsed.data.amount ?? 0, // Service validates against order total
+                amount: parsed.data.amount,
                 amountTendered: parsed.data.amountTendered,
                 changeGiven: parsed.data.changeGiven,
                 processedBy: staff.userUuid,
@@ -59,6 +60,8 @@ export class CashierPaymentController {
                 receiptNumber: parsed.data.receiptNumber,
                 notes: parsed.data.notes,
                 idempotencyKey,
+                offlineCapture: parsed.data.offlineCapture,
+                posStoreUuid: staff.scope === "pos" ? staff.storeUuid : undefined,
             });
         
             return res.status(201).json({
@@ -76,6 +79,7 @@ export class CashierPaymentController {
                 },
             });
         } catch (error: any) {
+            if (error instanceof AppError) throw error;
             logWithContext("error", "[CashierPaymentController] processPayment failed", {
                 error: error.message,
             });
@@ -89,7 +93,7 @@ export class CashierPaymentController {
     // POST /api/v1/payments/cashier/:paymentUuid/void
     static async voidPayment(req: Request, res: Response) {
         try {
-            const staff = (req as any).user;
+            const staff = req.user;
             if (!staff) {
                 return res.status(401).json({ success: false, error: "UNAUTHORIZED" });
             }
@@ -145,7 +149,7 @@ export class CashierPaymentController {
     // POST /api/v1/payments/cashier/:paymentUuid/correct
     static async correctPayment(req: Request, res: Response) {
         try {
-            const staff = (req as any).user;
+            const staff = req.user;
             if (!staff) {
                 return res.status(401).json({ success: false, error: "UNAUTHORIZED" });
             }

@@ -175,6 +175,7 @@ export class OrderCancellationService{
                 status: { in: ["PENDING"] },
                 paymentStatus: "PENDING",
                 createdAt: { lt: expirationTime },
+                syncSource: { not: "CLIENT" }, // an offline sale is already paid for
             },
             take: 50,
         });

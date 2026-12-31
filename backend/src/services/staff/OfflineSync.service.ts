@@ -1,3 +1,4 @@
+import { AppError } from "../../utils/AppError.ts";
 import dayjs from "dayjs";
 import { CountType, TaskStatus } from "@prisma/client";
 import prisma from "../../config/prisma.ts"
@@ -20,6 +21,30 @@ interface OfflineData {
 }
 
 export class OfflineSyncService {
+
+    // Who did a thing recorded offline. A shared till syncs everyone's work
+    // with whoever is unlocked now, so a POS token may name a colleague
+    // assigned to its store. Any other login speaks only for itself.
+    static async resolveActor(input: {
+        tenantUuid: string;
+        userUuid: string;        // who is syncing
+        posStoreUuid?: string;   // the POS token's store; undefined for a normal login
+        storeUuid: string;       // where the thing happened
+        actorUserUuid?: string;  // who the entry names
+    }): Promise<string> {
+        const { actorUserUuid, posStoreUuid } = input;
+        const notAllowed = () => new AppError(403, "ACTOR_NOT_ALLOWED", "That person can't be named for this entry");
+        if (!actorUserUuid || actorUserUuid === input.userUuid) return input.userUuid;
+        if (!posStoreUuid || posStoreUuid !== input.storeUuid) throw notAllowed();
+
+        const assignment = await prisma.userStore.findFirst({
+            where: { userUuid: actorUserUuid, storeUuid: posStoreUuid, tenantUuid: input.tenantUuid, isActive: true },
+            select: { uuid: true },
+        });
+        if (!assignment) throw notAllowed();
+        return actorUserUuid;
+    }
+
     //Prepare offline data package for staff member
     static async prepareOfflinePackage(input: {
         tenantUuid: string;

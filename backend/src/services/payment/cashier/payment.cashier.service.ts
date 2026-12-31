@@ -6,6 +6,12 @@ import { logWithContext } from "../../../infrastructure/observability/Logger.ts"
 import { PaymentAnomalyDetector } from "../paymentAnomalyDetector.ts";
 import { OrderStatusService } from "../../order/OrderStatus.service.ts";
 import { InventoryOrderService } from "../../inventory/InventoryOrder.service.ts";
+import { IdempotencyService } from "../../order/Idempotency.service.ts";
+import { OfflineSyncService } from "../../staff/OfflineSync.service.ts";
+import { AppError } from "../../../utils/AppError.ts";
+import { isWithinOfflineWindow, type OfflineCapture } from "../../../validators/sync.validator.ts";
+
+const PROCESS_ROUTE = "POST /payments/cashier/process";
 
 interface ProcessCashierPaymentInput {
     orderUuid: string;
@@ -21,26 +27,79 @@ interface ProcessCashierPaymentInput {
     receiptNumber?: string;
     notes?: string;
     idempotencyKey: string;
+    offlineCapture?: OfflineCapture;
+    // The POS token's store; undefined for a normal login
+    posStoreUuid?: string;
 };
 
 export class CashierPaymentService{
     static async processPayment(input: ProcessCashierPaymentInput) {
-        // Idempotency check
-        const existingIdempotency = await prisma.idempotencyKey.findUnique({
-            where: {
-                tenantUuid_key_route: {
-                    tenantUuid: input.tenantUuid,
-                    key: input.idempotencyKey,
-                    route: "POST /payments/cashier/process",
-                },
-            },
+        // Not who sends it: a colleague may be unlocked by the time a till retries
+        const requestHash = IdempotencyService.hashRequest({
+            orderUuid: input.orderUuid,
+            paymentMethod: input.paymentMethod,
+            amount: input.amount,
+            amountTendered: input.amountTendered,
+            changeGiven: input.changeGiven,
+            terminalId: input.terminalId,
+            receiptNumber: input.receiptNumber,
+            notes: input.notes,
+            offlineCapture: input.offlineCapture,
         });
-        if (existingIdempotency) {
-            // response is a Json column: Prisma already returns the stored
-            // payment as an object (dates as ISO strings), not a string
-            return existingIdempotency.response as unknown as Payment;
-        };
- 
+
+        const paid = await this.replay(input, requestHash);
+        if (paid) return paid;
+        try {
+            return await this.takePayment(input, requestHash);
+        } catch (error) {
+            // The same request may have gone through while this one ran
+            const paidMeanwhile = await this.replay(input, requestHash);
+            if (paidMeanwhile) return paidMeanwhile;
+            throw error;
+        }
+    }
+
+    // The payment an earlier request with this key made (dates as ISO strings)
+    private static async replay(input: ProcessCashierPaymentInput, requestHash: string): Promise<Payment | null> {
+        try {
+            const stored = await IdempotencyService.check(input.tenantUuid, input.idempotencyKey, PROCESS_ROUTE, requestHash);
+            return stored && (JSON.parse(stored.response) as Payment);
+        } catch (error) {
+            if (error instanceof Error && error.message === "IDEMPOTENCY_KEY_MISMATCH") {
+                throw new AppError(409, "IDEMPOTENCY_KEY_MISMATCH", "This Idempotency-Key was used for a different payment");
+            }
+            throw error;
+        }
+    }
+
+    // Who took the cash of an offline sale, once the capture holds up. The
+    // order was accepted within the offline window, so a late payment for it
+    // is not refused for its age.
+    private static async offlineCashier(
+        input: ProcessCashierPaymentInput,
+        capture: OfflineCapture,
+        order: { storeUuid: string; syncSource: string }
+    ): Promise<string> {
+        if (input.paymentMethod !== "CASH" || input.posStoreUuid !== order.storeUuid || order.syncSource !== "CLIENT") {
+            throw new AppError(403, "OFFLINE_CAPTURE_NOT_ALLOWED", "offlineCapture is for the cash of an offline sale, sent from its store's till");
+        }
+        if (capture.amountTendered - capture.changeGiven !== capture.collectedAmount) {
+            throw new AppError(400, "OFFLINE_CAPTURE_INVALID", "amountTendered - changeGiven must equal collectedAmount");
+        }
+        const soldAt = new Date(capture.soldAt);
+        if (soldAt > new Date() && !isWithinOfflineWindow(soldAt)) {
+            throw new AppError(400, "OFFLINE_SALE_TIME_INVALID", "soldAt is in the future");
+        }
+        return OfflineSyncService.resolveActor({
+            tenantUuid: input.tenantUuid,
+            userUuid: input.processedBy,
+            posStoreUuid: input.posStoreUuid,
+            storeUuid: order.storeUuid,
+            actorUserUuid: capture.cashierUserUuid,
+        });
+    }
+
+    private static async takePayment(input: ProcessCashierPaymentInput, requestHash: string) {
         const order = await prisma.order.findFirst({
             where: { uuid: input.orderUuid, tenantUuid: input.tenantUuid },
             include: { payments: true, items: true },
@@ -60,8 +119,15 @@ export class CashierPaymentService{
         //     throw new Error(`INVALID_ORDER_STATUS: ${order.status}`);
         // }
     
+        const capture = input.offlineCapture;
+        const processedBy = capture ? await this.offlineCashier(input, capture, order) : input.processedBy;
+        const { amountTendered, changeGiven } = capture ?? input;
+        // The order is owed at the server's price; what the till really took
+        // is kept with the payment and shows up in the drawer count
+        const variance = capture ? capture.collectedAmount - order.totalAmount : 0;
+
         // Cash-specific validations
-        if (input.paymentMethod === "CASH") {
+        if (input.paymentMethod === "CASH" && !capture) {
             if (!input.amountTendered) {
                 throw new Error("AMOUNT_TENDERED_REQUIRED");
             }
@@ -77,11 +143,7 @@ export class CashierPaymentService{
             }
         };
  
-        // Validate amount matches order total (with tolerance for rounding)
-        const amountDifference = Math.abs(input.amount - order.totalAmount);
-        const TOLERANCE = 100; // 1 dollar tolerance
-    
-        if (amountDifference > TOLERANCE) {
+        if (input.amount !== order.totalAmount) {
             throw new Error(
                 `AMOUNT_MISMATCH: Payment ${input.amount} vs order ${order.totalAmount}`
             );
@@ -89,6 +151,8 @@ export class CashierPaymentService{
  
         // Create payment in transaction
         const payment = await prisma.$transaction(async (tx) => {
+            await IdempotencyService.claim(tx, input.tenantUuid, input.idempotencyKey, PROCESS_ROUTE, requestHash);
+
             // Same order lock as OrderModificationService: the amounts checked
             // above must still be the order's when the payment is recorded
             const [locked] = await tx.$queryRaw<Array<{ totalAmount: number; status: string }>>`
@@ -134,14 +198,14 @@ export class CashierPaymentService{
                     paymentMethod: input.paymentMethod,
                     status: "COMPLETED",
             
-                    amountTendered: input.amountTendered,
-                    changeGiven: input.changeGiven,
+                    amountTendered,
+                    changeGiven,
 
                     // The open drawer at this terminal: closeDrawer counts
                     // expected cash from the payments linked here
                     drawerUuid: drawer?.uuid,
         
-                    processedBy: input.processedBy,
+                    processedBy,
                     processedAt: new Date(),
                     deviceId: input.deviceId,
                     terminalId: input.terminalId,
@@ -154,6 +218,7 @@ export class CashierPaymentService{
                         notes: input.notes,
                         terminalId: input.terminalId,
                         drawerSessionUuid: drawer?.uuid,
+                        ...(capture && { offlineCapture: { ...capture, variance, syncedBy: input.processedBy } }),
                     },
                     orderSnapshot: {
                         orderNumber: order.orderNumber,
@@ -178,11 +243,10 @@ export class CashierPaymentService{
     
             // Update cash drawer
             if (drawer) {
-                // For cash: the net cash added to the drawer is (tendered - change)
-                const netCashAdded =
-                input.paymentMethod === "CASH"
-                    ? (input.amountTendered ?? 0) - (input.changeGiven ?? 0)
-                    : 0;
+                // The order's total, as closeDrawer counts it: tendered less
+                // change is the same, except for an offline sale whose price
+                // changed. That difference is the drawer's variance.
+                const netCashAdded = input.paymentMethod === "CASH" ? order.totalAmount : 0;
         
                 await tx.cashDrawer.update({
                     where: { uuid: drawer.uuid },
@@ -228,17 +292,33 @@ export class CashierPaymentService{
                 },
             });
 
-            // Store idempotency key
-            await tx.idempotencyKey.create({
-                data: {
-                    tenantUuid: order.tenantUuid,
-                    key: input.idempotencyKey,
-                    route: "POST /payments/cashier/process",
-                    response: payment,
-                    statusCode: 201,
-                    expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
-                },
-            });
+            if (variance !== 0) {
+                await tx.auditLog.create({
+                    data: {
+                        tenantUuid: order.tenantUuid,
+                        storeUuid: order.storeUuid,
+                        userUuid: input.processedBy,
+                        performedBy: input.processedBy,
+                        action: "OFFLINE_SALE_VARIANCE",
+                        category: "FINANCIAL",
+                        entityType: "PAYMENT",
+                        entityUuid: payment.uuid,
+                        targetType: "PAYMENT",
+                        targetUuid: payment.uuid,
+                        metadata: {
+                            orderUuid: order.uuid,
+                            cashierUserUuid: processedBy,
+                            collectedAmount: capture?.collectedAmount,
+                            totalAmount: order.totalAmount,
+                            variance,
+                        },
+                        ipAddress: input.ipAddress ?? "unknown",
+                        userAgent: "pos",
+                    },
+                });
+            }
+
+            await IdempotencyService.complete(tx, input.tenantUuid, input.idempotencyKey, PROCESS_ROUTE, payment, 201);
         
             return payment;
         });
@@ -261,7 +341,7 @@ export class CashierPaymentService{
             storeUuid: payment.storeUuid,
             amount: payment.amount,
             paymentMethod: payment.paymentMethod,
-            processedBy: input.processedBy,
+            processedBy,
             timestamp: payment.processedAt, // FIX #2: Was `payment.declaredAt`
             terminalId: input.terminalId,
         });
