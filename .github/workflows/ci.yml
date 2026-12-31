@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # prisma.config.ts wants it to exist. Nothing here connects to a
+      # database: the integration scripts get their own job in Phase 5
+      DATABASE_URL: postgresql://ci@localhost/ci
+    steps:
+      - uses: actions/checkout@v7
+      # pnpm's version comes from packageManager in package.json
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @coffee-shop/backend exec prisma validate
+      - run: pnpm --filter @coffee-shop/backend exec prisma generate
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm test
+      - run: pnpm --filter @coffee-shop/backend build

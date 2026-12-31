@@ -1,0 +1,43 @@
+# Local development only.
+#   docker compose -f infra/docker-compose.yml up -d postgres
+#   docker compose -f infra/docker-compose.yml up -d            (adds Caddy)
+#
+# DATABASE_URL=postgresql://coffee:coffee@localhost:5433/coffeedb
+name: coffee-shop
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-coffee}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-coffee}
+      POSTGRES_DB: ${POSTGRES_DB:-coffeedb}
+    ports:
+      # Not 5432, which a Homebrew Postgres uses
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # The production topology on http://localhost:8080: the built admin app, with
+  # the API running on this machine (pnpm dev:api)
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-http://localhost:8080}
+      API_UPSTREAM: ${API_UPSTREAM:-host.docker.internal:5004}
+      ADMIN_ROOT: /srv/apps/admin/dist
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../apps:/srv/apps:ro
+
+volumes:
+  postgres-data:

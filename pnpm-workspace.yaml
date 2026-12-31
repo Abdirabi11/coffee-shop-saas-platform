@@ -1,0 +1,22 @@
+packages:
+  - backend
+  - apps/*
+  - packages/*
+
+# React Native resolves packages from one flat node_modules. Flat also hides
+# undeclared dependencies: declare whatever a package imports.
+nodeLinker: hoisted
+
+catalog:
+  eslint: ^10.17.0
+  typescript: ~5.9.3
+  vitest: ^5.1.2
+  zod: ^4.3.5
+
+# The only dependencies allowed to run install scripts
+onlyBuiltDependencies:
+  - "@prisma/client"
+  - "@prisma/engines"
+  - bcrypt
+  - esbuild
+  - prisma

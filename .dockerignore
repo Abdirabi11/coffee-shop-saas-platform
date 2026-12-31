@@ -1,0 +1,17 @@
+# Nothing gets into the build context unless it is listed here
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!backend/
+
+**/node_modules
+**/dist
+**/.env
+**/.env.*
+**/.DS_Store
+**/*.dump
+backend/Dockerfile
+backend/docs
+backend/load-test
+backend/storage
