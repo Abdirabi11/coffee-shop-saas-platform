@@ -1,4 +1,4 @@
-import { OrderType } from "@prisma/client";
+import { BreakType, CountType, OrderType, TaskStatus } from "@prisma/client";
 import { z } from "zod";
 
 // How far a device's clock is believed (docs/plan/ARCHITECTURE.md §6.6)
@@ -62,3 +62,38 @@ export const syncOrderEntrySchema = z.object({
     offlineSale: offlineSaleSchema.optional(),
 });
 export type SyncOrderEntry = z.infer<typeof syncOrderEntrySchema>;
+
+// One action of POST /api/staff/offline/sync. A device may send null for a
+// field it has nothing for.
+const optional = <T extends z.ZodType>(type: T) => type.nullish().transform((v) => v ?? undefined);
+const id = optional(z.string().min(1).max(64));
+
+export const offlineActionSchema = z.object({
+    clientActionUuid: z.uuid(), // once per action; a retry sends the same one
+    type: z.string().min(1).max(50),
+    timestamp: z.iso.datetime({ offset: true }),
+    deviceId: z.string().max(200).default("unknown"),
+    // A colleague who did it at this till (POS token only)
+    actorUserUuid: id,
+    data: z.preprocess((sent) => sent ?? {}, z.object({
+        latitude: optional(z.number()),
+        longitude: optional(z.number()),
+        shiftUuid: id,
+        timeEntryUuid: id,
+        breakEntryUuid: id,
+        breakType: optional(z.enum(BreakType)),
+        drawerUuid: id,
+        countType: z.enum(CountType).optional().catch(undefined),
+        denominations: z.record(z.string(), z.unknown()).optional().catch(undefined),
+        announcementUuid: id,
+        taskUuid: id,
+        status: optional(z.enum(TaskStatus)),
+        completionNotes: z.string().optional().catch(undefined),
+    })),
+});
+export type OfflineAction = z.infer<typeof offlineActionSchema>;
+
+export const offlineSyncSchema = z.object({
+    storeUuid: z.string().min(1).max(64),
+    actions: z.array(z.unknown()), // offlineActionSchema, one by one: a bad one doesn't stop the rest
+});

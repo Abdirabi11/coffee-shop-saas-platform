@@ -5,7 +5,9 @@
 // entry may name; offline sales of things out of stock, disabled or deleted;
 // one bad entry in a batch; replays; the cash payment behind an offline sale
 // after a price change, down to the drawer count; handed-over orders;
-// auto-cancel and the unpaid alert; stock when the reservation has lapsed.
+// auto-cancel and the unpaid alert; stock when the reservation has lapsed;
+// clock, break and other actions recorded offline: their times, replays, and
+// who did them.
 //
 //   npx tsx scripts/test-offline.ts
 //
@@ -28,8 +30,15 @@ process.env.LOG_LEVEL ??= "fatal";
 // The cancel jobs work through every tenant's stale orders. While they run
 // here they are shown this run's tenant only, not the rest of the database.
 let onlyTenant: string | undefined;
+let failClockIns = false; // as if the database went away
 (globalThis as any).prisma ??= new PrismaClient({ log: [] }).$extends({
     query: {
+        timeEntry: {
+            create: ({ args, query }) => {
+                if (failClockIns) throw new Error("Can't reach database server");
+                return query(args);
+            },
+        },
         order: {
             findMany: ({ args, query }) => query(onlyTenant ? { ...args, where: { AND: [args.where ?? {}, { tenantUuid: onlyTenant }] } } : args),
         },
@@ -377,6 +386,124 @@ async function run() {
     const committed = await InventoryOrderService.commitForOrder({ orderUuid: lapsed.clientOrderUuid });
     check("commit takes what is left", `${committed.retaken} ${(await stockOf(scarce)).currentStock}`, "1 0");
     check("  and raises the shortfall", (await alertsFor(lapsed.clientOrderUuid)).map((x) => x.message).join(), "Scarce: 1 short");
+
+    console.log("\n9. Clock and breaks, recorded offline");
+    const act = (type: string, minutesAgo: number, extra = {}) => ({ clientActionUuid: crypto.randomUUID(), type, timestamp: ago(minutesAgo).toISOString(), deviceId: "tab", ...extra });
+    const send = (token: string | undefined, actions: unknown, storeUuid: string = s1.uuid) => call("POST", "/staff/offline/sync", token, { storeUuid, actions });
+    const results = async (token: string, ...actions: unknown[]): Promise<any[]> => {
+        const res = await send(token, actions);
+        if (res.status !== 200) throw new Error(`offline/sync answered ${answer(res)}`);
+        return res.body.results.details;
+    };
+    const outcome = (r: any) => [r.status, r.error ?? r.data?.reason].filter(Boolean).join(" ");
+    const entriesOf = (who: Person) => prisma.timeEntry.findMany({ where: { userUuid: who.userUuid }, include: { breakEntries: { orderBy: { breakStart: "asc" } } }, orderBy: { createdAt: "asc" } });
+    const isNow = (at: Date | null | undefined) => !!at && Math.abs(Date.now() - at.getTime()) < 30_000;
+    const same = (at: Date | null | undefined, action: { timestamp: string }) => at?.toISOString() === action.timestamp;
+
+    check("no token", answer(await send(undefined, [])), "401 AUTH_REQUIRED");
+    check("another tenant's store", (await send(stranger.token, [act("CLOCK_IN", 0)], s1.uuid)).status, 404);
+    check("a store they don't work at", answer(await send(elsewhere.token, [act("CLOCK_IN", 0)])), "403 STORE_ACCESS_DENIED");
+    check("no actions", answer(await send(cashier.token, undefined)), "400 VALIDATION_ERROR");
+
+    const day = [act("CLOCK_IN", 480), act("BREAK_START", 300, { data: { breakType: "UNPAID" } }), act("BREAK_END", 240), act("CLOCK_OUT", 120)];
+    const worker = await a.person("Worker", [s1.uuid]);
+    const dayDone = await results(worker.token, ...[...day].reverse());
+    check("a whole day in one batch", dayDone.map(outcome).join(), "synced,synced,synced,synced");
+    check("  each echoes its id, in order", dayDone.map((r) => r.clientActionUuid).join(), day.map((d) => d.clientActionUuid).join());
+    const [worked] = await entriesOf(worker);
+    check("  at the times it happened", `${same(worked.clockInAt, day[0])} ${same(worked.breakEntries[0]?.breakStart, day[1])} ${same(worked.breakEntries[0]?.breakEnd, day[2])} ${same(worked.clockOutAt, day[3])}`, "true true true true");
+    check("  six hours less one of break", `${worked.hoursWorked} ${worked.breakMinutes} ${worked.breakEntries[0]?.duration}`, "5 60 60");
+    check("  flagged, naming both times", `${worked.requiresApproval} ${worked.approvalReason?.split("; ").length} ${worked.approvalReason?.startsWith(`Recorded offline at ${day[0].timestamp}, synced at 2`)}`, "true 4 true");
+    check("the same batch again", JSON.stringify((await results(worker.token, ...day)).map(outcome)), JSON.stringify(dayDone.map(outcome)));
+    check("  changes nothing", JSON.stringify(await entriesOf(worker)) === JSON.stringify([worked]), true);
+    check("  nor asks for approval of its own", await prisma.staffApprovalRequest.count({ where: { requestedBy: worker.userUuid } }), 0);
+    check("same id, other action", outcome((await results(worker.token, { ...day[0], timestamp: ago(1).toISOString() }))[0]), "error IDEMPOTENCY_KEY_MISMATCH");
+    check("clock-in inside that day", (await results(worker.token, act("CLOCK_IN", 200))).map(outcome).join(), "synced");
+    const overlapping = (await entriesOf(worker))[1];
+    check("  server time, flagged", `${isNow(overlapping.clockInAt)} ${overlapping.requiresApproval} ${overlapping.approvalReason?.includes("overlaps another time entry")}`, "true true true");
+
+    const clocked = async (minutesAgo: number, storeUuid = s1.uuid) => {
+        const who = await a.person("Clocked", [storeUuid]);
+        await prisma.timeEntry.create({ data: { tenantUuid: a.uuid, storeUuid, userUuid: who.userUuid, clockInAt: ago(minutesAgo), clockInDevice: "t" } });
+        return who;
+    };
+    const twoAgo = act("CLOCK_OUT", 120);
+    const late = await clocked(300);
+    await results(late.token, twoAgo);
+    const [lateRow] = await entriesOf(late);
+    check("clock-out two hours ago", `${same(lateRow.clockOutAt, twoAgo)} ${lateRow.hoursWorked} ${lateRow.requiresApproval}`, "true 3 true");
+    const prompt = await clocked(300);
+    const recent = act("CLOCK_OUT", 2);
+    await results(prompt.token, recent);
+    const [promptRow] = await entriesOf(prompt);
+    check("two minutes ago: no review", `${same(promptRow.clockOutAt, recent)} ${promptRow.requiresApproval}`, "true false");
+    for (const [label, minutes, since] of [["100 hours ago", 6000, 6600], ["in ten minutes", -10, 300], ["before their clock-in", 400, 300]] as const) {
+        const who = await clocked(since);
+        await results(who.token, act("CLOCK_OUT", minutes));
+        const [row] = await entriesOf(who);
+        check(`clock-out ${label}: server time, flagged`, `${isNow(row.clockOutAt)} ${row.requiresApproval} ${row.approvalReason?.includes("recorded at server time")}`, "true true true");
+    }
+    const backdater = await a.person("Backdater", [s1.uuid]);
+    await results(backdater.token, act("CLOCK_IN", 6000));
+    const [backdated] = await entriesOf(backdater);
+    check("clock-in 100 hours ago: server time, flagged", `${isNow(backdated.clockInAt)} ${backdated.requiresApproval}`, "true true");
+    const breaker = await clocked(300);
+    await results(breaker.token, act("BREAK_START", 200), act("BREAK_END", 180));
+    await results(breaker.token, act("BREAK_START", 190));
+    const [breakRow] = await entriesOf(breaker);
+    check("break before the last one ended: server time", `${isNow(breakRow.breakEntries[1]?.breakStart)} ${breakRow.requiresApproval}`, "true true");
+
+    const shiftFor = (who: Person) => prisma.shift.create({ data: { tenantUuid: a.uuid, storeUuid: s1.uuid, userUuid: who.userUuid, role: "CASHIER", scheduledStart: ago(180), scheduledEnd: ago(-60) } });
+    const punctual = await a.person("Punctual", [s1.uuid]);
+    const shift = await shiftFor(punctual);
+    const [inOnTime, outLater] = [act("CLOCK_IN", 180, { data: { shiftUuid: shift.uuid } }), act("CLOCK_OUT", 60)];
+    await results(punctual.token, inOnTime, outLater);
+    const shiftRow = await prisma.shift.findUniqueOrThrow({ where: { uuid: shift.uuid } });
+    check("shift has the real times", `${same(shiftRow.actualStart, inOnTime)} ${same(shiftRow.actualEnd, outLater)} ${shiftRow.status}`, "true true COMPLETED");
+    check("  and they weren't late", (await entriesOf(punctual))[0].approvalReason?.includes("late"), false);
+
+    const forgetful = await a.person("Forgetful", [s1.uuid]);
+    const orphan = act("CLOCK_OUT", 60);
+    for (let i = 0; i < 2; i++) check(`clock-out without a clock-in${i ? ", again" : ""}`, outcome((await results(forgetful.token, orphan))[0]), "conflict NO_ACTIVE_CLOCK_IN");
+    check("  one approval request", await prisma.staffApprovalRequest.count({ where: { requestedBy: forgetful.userUuid } }), 1);
+    const twice = await a.person("Twice", [s1.uuid]);
+    const once = act("CLOCK_IN", 30);
+    const racing = await Promise.all([1, 2, 3].map(() => results(twice.token, once)));
+    check("one action, three requests at once", `${racing.map(([r]) => outcome(r)).join()} ${(await entriesOf(twice)).length}`, "synced,synced,synced 1");
+
+    const unlucky = await a.person("Unlucky", [s1.uuid]);
+    const dayOut = [act("CLOCK_IN", 200), act("CLOCK_OUT", 80)];
+    failClockIns = true;
+    const failed = await results(unlucky.token, ...dayOut);
+    failClockIns = false;
+    check("clock-in fails on our side: the clock-out waits", failed.map(outcome).join(), "error SYNC_FAILED,error PREVIOUS_ACTION_FAILED");
+    check("  the retry records both", (await results(unlucky.token, ...dayOut)).map(outcome).join(), "synced,synced");
+    check("  as two hours", (await entriesOf(unlucky)).map((e) => e.hoursWorked).join(), "2");
+
+    console.log("\n10. The other actions, and who did them");
+    const till2 = await tillAt(s1.uuid, manager);
+    const pos2 = await till2.unlock(cashier);
+    const bin = await call("POST", "/staff/cash-drawer/open", pos2, { storeUuid: s1.uuid, startingCash: 0, terminalId: till2.uuid });
+    const countIt = act("CASH_COUNT", 10, { data: { drawerUuid: bin.body.drawer.uuid, countType: "MID_SHIFT", denominations: { ones: 3 } } });
+    const mixedBag = await results(pos2, countIt, act("DANCE", 9), { type: "CLOCK_IN", timestamp: ago(8).toISOString() }, null, act("CASH_COUNT", 7), act("TASK_UPDATE", 6, { data: { status: "COMPLETED" } }));
+    check("bad ones don't stop the rest", mixedBag.map(outcome).sort().join(), "conflict DRAWER_NOT_FOUND,conflict TASK_NOT_FOUND,error INVALID_ACTION,error INVALID_ACTION,error UNKNOWN_ACTION_TYPE,synced");
+    await results(pos2, countIt);
+    check("a cash count sent twice counts once", await prisma.cashCount.count({ where: { cashDrawerUuid: bin.body.drawer.uuid, countedAt: new Date(countIt.timestamp) } }), 1);
+
+    const forColleague = act("CLOCK_IN", 20, { actorUserUuid: colleague.userUuid });
+    check("a colleague, at the till", outcome((await results(pos2, forColleague))[0]), "synced");
+    check("  is clocked in themselves", (await entriesOf(colleague)).length, 1);
+    check("  not whoever synced it", (await entriesOf(cashier)).length, 0);
+    const trail = await prisma.auditLog.findMany({ where: { entityUuid: forColleague.clientActionUuid } });
+    check("  both on record", trail.map((t) => `${t.performedBy === colleague.userUuid} ${(t.metadata as any).syncedBy === cashier.userUuid}`).join(), "true true");
+    const posAsManager = await till2.unlock(manager);
+    check("  sent again by the next person", outcome((await results(posAsManager, forColleague))[0]), "synced");
+    check("  still one entry", (await entriesOf(colleague)).length, 1);
+    for (const [who, person] of [["another store's", elsewhere], ["a former", left], ["another tenant's", stranger]] as const) {
+        check(`${who} cashier`, outcome((await results(posAsManager, act("CLOCK_IN", 5, { actorUserUuid: person.userUuid })))[0]), "error ACTOR_NOT_ALLOWED");
+    }
+    check("a colleague, normal sign-in", outcome((await results(cashier.token, act("CLOCK_OUT", 5, { actorUserUuid: colleague.userUuid })))[0]), "error ACTOR_NOT_ALLOWED");
+    check("POS token, their other store", answer(await send(posAsManager, [act("CLOCK_IN", 5)], s2.uuid)), "404 STORE_NOT_FOUND");
 }
 
 let exitCode = 1;

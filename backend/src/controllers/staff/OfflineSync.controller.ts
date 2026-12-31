@@ -1,5 +1,8 @@
 import type { Request, Response } from "express";
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
+import { AppError } from "../../utils/AppError.ts";
+import { clientIp } from "../../utils/clientIp.ts";
+import { offlineSyncSchema } from "../../validators/sync.validator.ts";
 import { OfflineSyncService } from "../../services/staff/OfflineSync.service.ts";
 
 
@@ -38,6 +41,7 @@ export class OfflineSyncController {
             });
 
         } catch (error: any) {
+            if (error instanceof AppError) throw error;
             if (error.message === "STORE_INACTIVE") {
                 return res.status(409).json({ error: "STORE_INACTIVE", message: "This store is not operating" });
             }
@@ -56,18 +60,19 @@ export class OfflineSyncController {
         }
     }
 
-    //POST /api/offline/sync
+    // POST /api/staff/offline/sync
+    // Body: { storeUuid, actions: [{ clientActionUuid, type, timestamp, deviceId?, actorUserUuid?, data? }] }
+    // (offlineActionSchema). Results echo clientActionUuid: "synced" and
+    // "conflict" are final and replayed for 7 days, "error" recorded nothing.
     static async syncActions(req: Request, res: Response) {
         try {
             const userUuid = req.user!.userUuid;
-            const { storeUuid, actions } = req.body;
-
-            if (!storeUuid || !actions || !Array.isArray(actions)) {
-                return res.status(400).json({
-                    error: "VALIDATION_ERROR",
-                    message: "storeUuid and actions array are required",
-                });
+            const parsed = offlineSyncSchema.safeParse(req.body);
+            if (!parsed.success) {
+                throw new AppError(400, "VALIDATION_ERROR", "storeUuid and actions array are required",
+                    parsed.error.issues.map((issue) => ({ field: issue.path.join("."), message: issue.message })));
             }
+            const { storeUuid, actions } = parsed.data;
 
             const tenantUuid = req.tenant?.uuid;
             if (!tenantUuid) {
@@ -81,7 +86,10 @@ export class OfflineSyncController {
                 tenantUuid,
                 userUuid,
                 storeUuid,
+                posStoreUuid: req.user!.scope === "pos" ? req.user!.storeUuid : undefined,
                 actions,
+                ipAddress: clientIp(req),
+                userAgent: req.get("user-agent") ?? "unknown",
             });
 
             return res.status(200).json({
@@ -90,6 +98,7 @@ export class OfflineSyncController {
             });
 
         } catch (error: any) {
+            if (error instanceof AppError) throw error;
             if (error.message === "STORE_INACTIVE") {
                 return res.status(409).json({ error: "STORE_INACTIVE", message: "This store is not operating" });
             }
