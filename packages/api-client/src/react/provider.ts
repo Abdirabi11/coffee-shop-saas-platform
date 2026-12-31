@@ -1,0 +1,65 @@
+import { createContext, createElement, type ReactNode, useContext, useMemo, useSyncExternalStore } from "react";
+import { type QueryKey, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { createSessionApi } from "../endpoints/session.ts";
+import type { ApiClient } from "../http/client.ts";
+import { TenantRequiredError } from "../http/errors.ts";
+import { type TenantKeys, tenantKeys } from "./keys.ts";
+import type { TenantSelection } from "./tenant.ts";
+
+type Api = { client: ApiClient; session: ReturnType<typeof createSessionApi>; tenant: TenantSelection };
+const ApiContext = createContext<Api | null>(null);
+
+// Inside a QueryClientProvider
+export function ApiProvider({ client, tenant, children }: { client: ApiClient; tenant: TenantSelection; children?: ReactNode }) {
+    const api = useMemo(() => ({ client, tenant, session: createSessionApi(client) }), [client, tenant]);
+    return createElement(ApiContext.Provider, { value: api }, children);
+}
+
+export function useApi(): Api {
+    const api = useContext(ApiContext);
+    if (!api) throw new Error("useApi needs an ApiProvider above it");
+    return api;
+}
+
+export function useTenantUuid(): string | null {
+    const { tenant } = useApi();
+    return useSyncExternalStore(tenant.subscribe, tenant.get, tenant.get);
+}
+
+export type Fetcher<T> = (client: ApiClient, signal: AbortSignal) => Promise<T>;
+
+// Something of the signed-in person's. The client already retries reads.
+export function useMyQuery<T>(queryKey: QueryKey, read: Fetcher<T>) {
+    const { client } = useApi();
+    return useQuery({ queryKey, queryFn: ({ signal }) => read(client, signal), retry: false });
+}
+
+// Something of the selected business's; waits while there is none
+export function useTenantQuery<T>(key: (keys: TenantKeys) => QueryKey, read: Fetcher<T>, { enabled = true } = {}) {
+    const { client, tenant } = useApi();
+    const tenantUuid = useTenantUuid();
+    return useQuery({
+        queryKey: key(tenantKeys(tenantUuid ?? "")),
+        queryFn: ({ signal }) => {
+            // A refetch started just after a switch would store the new
+            // business's data under the old one's key
+            if (tenant.get() !== tenantUuid) throw new TenantRequiredError("This query");
+            return read(client, signal);
+        },
+        enabled: enabled && tenantUuid !== null,
+        retry: false,
+    });
+}
+
+export function useMyMutation<V, T>(run: (client: ApiClient, variables: V) => Promise<T>, stale: QueryKey) {
+    const { client } = useApi();
+    const queries = useQueryClient();
+    return useMutation({
+        mutationFn: (variables: V) => run(client, variables),
+        onSuccess: () => queries.invalidateQueries({ queryKey: stale }),
+    });
+}
+
+export function useTenantMutation<V, T>(run: (client: ApiClient, variables: V) => Promise<T>, stale: (keys: TenantKeys) => QueryKey) {
+    return useMyMutation(run, stale(tenantKeys(useTenantUuid() ?? "")));
+}
