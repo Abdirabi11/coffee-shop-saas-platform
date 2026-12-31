@@ -1,12 +1,33 @@
+import { AppError } from "../../utils/AppError.ts";
 import dayjs from "dayjs";
-import { CountType, TaskStatus } from "@prisma/client";
+import { TaskStatus } from "@prisma/client";
 import prisma from "../../config/prisma.ts"
-import { TimeEntryService } from "./TimeEntry.service.ts";
+import { TimeEntryService, type Within } from "./TimeEntry.service.ts";
+import { StoreStatusService } from "../store/StoreStatus.service.ts";
+import { IdempotencyService } from "../order/Idempotency.service.ts";
+import { isWithinOfflineWindow, offlineActionSchema, type OfflineAction } from "../../validators/sync.validator.ts";
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
 import { MetricsService } from "../../infrastructure/observability/MetricsService.ts";
 
 const COIN_VALUES_CENTS = { pennies: 1, nickels: 5, dimes: 10, quarters: 25 } as const;
 const BILL_VALUES_CENTS = { ones: 100, fives: 500, tens: 1000, twenties: 2000, fifties: 5000, hundreds: 10000 } as const;
+
+const ACTION_ROUTE = "OFFLINE_ACTION";
+const ACTION_KEY_HOURS = 7 * 24;
+const CLOCK_ACTIONS = new Set(["CLOCK_IN", "CLOCK_OUT", "BREAK_START", "BREAK_END"]);
+
+type SyncOutcome = { conflict: boolean; reason?: string; synced?: boolean; acceptedOnline?: boolean };
+type ActionResult = {
+    clientActionUuid?: string;
+    type?: string;
+    timestamp?: string;
+    status: "synced" | "conflict" | "error";
+    data?: SyncOutcome;
+    error?: string;
+    message?: string;
+};
+// userUuid is whoever did it (resolveActor), not whoever syncs it
+type ActionInput = { tenantUuid: string; userUuid: string; storeUuid: string; action: OfflineAction; within: Within };
 
 interface OfflineData {
     userProfile?: any;
@@ -20,6 +41,30 @@ interface OfflineData {
 }
 
 export class OfflineSyncService {
+
+    // Who did a thing recorded offline. A shared till syncs everyone's work
+    // with whoever is unlocked now, so a POS token may name a colleague
+    // assigned to its store. Any other login speaks only for itself.
+    static async resolveActor(input: {
+        tenantUuid: string;
+        userUuid: string;        // who is syncing
+        posStoreUuid?: string;   // the POS token's store; undefined for a normal login
+        storeUuid: string;       // where the thing happened
+        actorUserUuid?: string;  // who the entry names
+    }): Promise<string> {
+        const { actorUserUuid, posStoreUuid } = input;
+        const notAllowed = () => new AppError(403, "ACTOR_NOT_ALLOWED", "That person can't be named for this entry");
+        if (!actorUserUuid || actorUserUuid === input.userUuid) return input.userUuid;
+        if (!posStoreUuid || posStoreUuid !== input.storeUuid) throw notAllowed();
+
+        const assignment = await prisma.userStore.findFirst({
+            where: { userUuid: actorUserUuid, storeUuid: posStoreUuid, tenantUuid: input.tenantUuid, isActive: true },
+            select: { uuid: true },
+        });
+        if (!assignment) throw notAllowed();
+        return actorUserUuid;
+    }
+
     //Prepare offline data package for staff member
     static async prepareOfflinePackage(input: {
         tenantUuid: string;
@@ -94,65 +139,73 @@ export class OfflineSyncService {
         }
     }
 
-    //Sync offline actions when back online
+    // Sync offline actions when back online. Each is recorded with its result
+    // in one transaction, so sending it again (same clientActionUuid) returns
+    // that result and does nothing.
     static async syncOfflineActions(input: {
         tenantUuid: string;
-        userUuid: string;
+        userUuid: string;       // who is syncing
         storeUuid: string;
-        actions: Array<{
-            type: string;
-            data: any;
-            timestamp: string;
-            deviceId: string;
-        }>;
+        posStoreUuid?: string;  // the POS token's store; undefined for a normal login
+        actions: unknown[];
+        ipAddress: string;
+        userAgent: string;
     }) {
         const results = {
             total: input.actions.length,
             synced: 0,
             conflicts: 0,
             errors: 0,
-            details: [] as any[],
+            details: [] as ActionResult[],
         };
 
         // tenantUuid comes from req.tenant and storeUuid must belong to it;
         // reject the whole batch before touching anything.
         await this.assertStoreAccess(input);
 
-        // Sort actions by timestamp
-        const sortedActions = [...input.actions].sort((a, b) => 
-            new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
-        );
+        const actions: OfflineAction[] = [];
+        for (const sent of input.actions) {
+            const parsed = offlineActionSchema.safeParse(sent);
+            if (parsed.success) {
+                actions.push(parsed.data);
+                continue;
+            }
+            // Echoed as sent, so the device can tell which action it was
+            const echo = (sent ?? {}) as Record<string, unknown>;
+            const text = (value: unknown) => (typeof value === "string" ? value : undefined);
+            results.errors++;
+            results.details.push({
+                clientActionUuid: text(echo.clientActionUuid),
+                type: text(echo.type),
+                timestamp: text(echo.timestamp),
+                status: "error",
+                error: "INVALID_ACTION",
+                message: parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; "),
+            });
+        }
+        actions.sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
 
-        for (const action of sortedActions) {
+        // People whose clock action failed on our side. Their later ones wait
+        // for the retry: a clock-out without its clock-in would be recorded
+        // as a conflict for good.
+        const waiting = new Set<string>();
+
+        for (const action of actions) {
+            const actor = action.actorUserUuid ?? input.userUuid;
+            const isClock = CLOCK_ACTIONS.has(action.type);
+            const echo = { clientActionUuid: action.clientActionUuid, type: action.type, timestamp: action.timestamp };
             try {
-                const result = await this.syncAction({
-                    tenantUuid: input.tenantUuid,
-                    userUuid: input.userUuid,
-                    storeUuid: input.storeUuid,
-                    action,
-                });
+                if (isClock && waiting.has(actor)) throw new Error("PREVIOUS_ACTION_FAILED");
 
-                if (result.conflict) {
-                    results.conflicts++;
-                } else {
-                    results.synced++;
-                }
-
-                results.details.push({
-                    type: action.type,
-                    timestamp: action.timestamp,
-                    status: result.conflict ? "conflict" : "synced",
-                    data: result,
-                });
-
+                const result = await this.syncOnce({ ...input, action });
+                if (result.conflict) results.conflicts++;
+                else results.synced++;
+                results.details.push({ ...echo, status: result.conflict ? "conflict" : "synced", data: result });
             } catch (error: any) {
+                const code = this.errorCode(error);
+                if (isClock && code === "SYNC_FAILED") waiting.add(actor);
                 results.errors++;
-                results.details.push({
-                    type: action.type,
-                    timestamp: action.timestamp,
-                    status: "error",
-                    error: error.message,
-                });
+                results.details.push({ ...echo, status: "error", error: code });
 
                 logWithContext("error", "[OfflineSync] Action sync failed", {
                     type: action.type,
@@ -161,7 +214,8 @@ export class OfflineSyncService {
             }
         }
 
-        logWithContext("info", "[OfflineSync] Sync completed", results);
+        const { details: _details, ...counts } = results;
+        logWithContext("info", "[OfflineSync] Sync completed", counts);
 
         MetricsService.increment("offline_sync.completed", 1);
         MetricsService.gauge("offline_sync.conflicts", results.conflicts);
@@ -169,93 +223,119 @@ export class OfflineSyncService {
         return results;
     }
 
-    //Sync individual action
-    private static async syncAction(input: {
+    // Our own codes go to the device; anything else (a database error) doesn't
+    private static errorCode(error: any): string {
+        if (error instanceof AppError) return error.code;
+        return /^[A-Z][A-Z0-9_]*$/.test(error?.message) ? error.message : "SYNC_FAILED";
+    }
+
+    private static async syncOnce(input: {
         tenantUuid: string;
         userUuid: string;
         storeUuid: string;
-        action: {
-            type: string;
-            data: any;
-            timestamp: string;
-            deviceId: string;
+        posStoreUuid?: string;
+        action: OfflineAction;
+        ipAddress: string;
+        userAgent: string;
+    }): Promise<SyncOutcome> {
+        const { tenantUuid, storeUuid, action } = input;
+        const { clientActionUuid: key, type, timestamp, data } = action;
+        const actorUserUuid = action.actorUserUuid ?? input.userUuid;
+        // Not who syncs it: a colleague may be unlocked by the time a till retries
+        const requestHash = IdempotencyService.hashRequest({ storeUuid, actorUserUuid, type, timestamp, data });
+        const replay = async () => {
+            const stored = await IdempotencyService.check(tenantUuid, key, ACTION_ROUTE, requestHash);
+            return stored && (JSON.parse(stored.response) as SyncOutcome);
         };
-    }) {
-        const { type, timestamp, deviceId } = input.action;
-        const data = input.action.data ?? {};
-        const scope = {
-            tenantUuid: input.tenantUuid,
-            userUuid: input.userUuid,
-            storeUuid: input.storeUuid,
-        };
 
-        switch (type) {
-            case "CLOCK_IN":
-                return this.syncClockIn({
-                    userUuid: input.userUuid,
-                    storeUuid: input.storeUuid,
-                    data,
-                    timestamp,
-                    deviceId,
-                });
+        const done = await replay();
+        if (done) return done;
 
-            case "CLOCK_OUT":
-                return this.syncClockOut({
-                    tenantUuid: input.tenantUuid,
-                    userUuid: input.userUuid,
-                    storeUuid: input.storeUuid,
-                    data,
-                    timestamp,
-                    deviceId,
-                });
-
-            case "BREAK_START":
-                return this.syncBreakStart({ ...scope, data, timestamp });
-
-            case "BREAK_END":
-                return this.syncBreakEnd({ ...scope, data, timestamp });
-
-            case "CASH_COUNT":
-                return this.syncCashCount({ ...scope, data, timestamp });
-
-            case "ANNOUNCEMENT_READ":
-                return this.syncAnnouncementRead({ ...scope, data });
-
-            case "TASK_UPDATE":
-                return this.syncTaskUpdate({ ...scope, data, timestamp });
-
-            default:
-                throw new Error(`UNKNOWN_ACTION_TYPE: ${type}`);
+        const userUuid = await this.resolveActor({ ...input, actorUserUuid });
+        const afterCommit: Within["afterCommit"] = [];
+        try {
+            const result = await prisma.$transaction(async (tx) => {
+                await IdempotencyService.claim(tx, tenantUuid, key, ACTION_ROUTE, requestHash, ACTION_KEY_HOURS);
+                const result = await this.syncAction({ tenantUuid, userUuid, storeUuid, action, within: { tx, afterCommit } });
+                if (userUuid !== input.userUuid) {
+                    await tx.auditLog.create({
+                        data: {
+                            tenantUuid,
+                            storeUuid,
+                            performedBy: userUuid,
+                            action: "OFFLINE_ACTION_SYNCED",
+                            category: "DATA_MODIFICATION",
+                            entityType: "OFFLINE_ACTION",
+                            entityUuid: key,
+                            targetType: "USER",
+                            targetUuid: userUuid,
+                            metadata: { type, timestamp, actorUserUuid: userUuid, syncedBy: input.userUuid },
+                            ipAddress: input.ipAddress,
+                            userAgent: input.userAgent,
+                        },
+                    });
+                }
+                await IdempotencyService.complete(tx, tenantUuid, key, ACTION_ROUTE, result, 200);
+                return result;
+            });
+            for (const announce of afterCommit) announce();
+            return result;
+        } catch (error) {
+            // The same action got in first, from a parallel request
+            const winner = IdempotencyService.isClaimConflict(error) && (await replay());
+            if (winner) return winner;
+            throw error;
         }
     }
 
-    private static async syncClockIn(input: {
-        userUuid: string;
-        storeUuid: string;
-        data: any;
-        timestamp: string;
-        deviceId: string;
-    }) {
+    //Sync individual action
+    private static async syncAction(input: ActionInput & { action: OfflineAction }): Promise<SyncOutcome> {
+        switch (input.action.type) {
+            case "CLOCK_IN":
+                return this.syncClockIn(input);
+
+            case "CLOCK_OUT":
+                return this.syncClockOut(input);
+
+            case "BREAK_START":
+                return this.syncBreakStart(input);
+
+            case "BREAK_END":
+                return this.syncBreakEnd(input);
+
+            case "CASH_COUNT":
+                return this.syncCashCount(input);
+
+            case "ANNOUNCEMENT_READ":
+                return this.syncAnnouncementRead(input);
+
+            case "TASK_UPDATE":
+                return this.syncTaskUpdate(input);
+
+            default:
+                throw new Error("UNKNOWN_ACTION_TYPE");
+        }
+    }
+
+    private static async syncClockIn({ userUuid, storeUuid, action, within }: ActionInput): Promise<SyncOutcome> {
+        const { data, timestamp, deviceId } = action;
+
         // Check if already clocked in online
-        const existing = await prisma.timeEntry.findFirst({
-            where: {
-                userUuid: input.userUuid,
-                storeUuid: input.storeUuid,
-                clockOutAt: null,
-            },
+        const existing = await within.tx.timeEntry.findFirst({
+            where: { userUuid, storeUuid, clockOutAt: null },
         });
 
         if (existing) {
             // Conflict: user already clocked in
             const onlineTime = dayjs(existing.clockInAt);
-            const offlineTime = dayjs(input.timestamp);
+            const offlineTime = dayjs(timestamp);
 
             if (Math.abs(onlineTime.diff(offlineTime, "minute")) > 5) {
                 // Significant difference - flag for review
                 await TimeEntryService.handleSyncConflict({
                     timeEntryUuid: existing.uuid,
-                    reason: `Offline clock-in at ${input.timestamp} conflicts with online clock-in at ${existing.clockInAt}`,
-                });
+                    reason: `Offline clock-in at ${timestamp} conflicts with online clock-in at ${existing.clockInAt.toISOString()}`,
+                }, within.tx);
 
                 return { conflict: true, reason: "ALREADY_CLOCKED_IN" };
             };
@@ -264,58 +344,39 @@ export class OfflineSyncService {
             return { conflict: false, acceptedOnline: true };
         };
 
-        // No conflict - create clock-in with offline timestamp
-        const result = await TimeEntryService.clockIn({
-            userUuid: input.userUuid,
-            storeUuid: input.storeUuid,
-            deviceId: input.deviceId,
-            latitude: input.data.latitude,
-            longitude: input.data.longitude,
-            shiftUuid: input.data.shiftUuid,
+        await TimeEntryService.clockIn({
+            userUuid,
+            storeUuid,
+            deviceId,
+            latitude: data.latitude,
+            longitude: data.longitude,
+            shiftUuid: data.shiftUuid,
+            occurredAt: new Date(timestamp),
+            within,
         });
-
-        // Update to offline timestamp if different
-        if (dayjs(result.timeEntry.clockInAt).diff(dayjs(input.timestamp), "second") > 10) {
-            await prisma.timeEntry.update({
-                where: { uuid: result.timeEntry.uuid },
-                data: {
-                    clockInAt: new Date(input.timestamp),
-                },
-            });
-        }
 
         return { conflict: false, synced: true };
     }
 
-    private static async syncClockOut(input: {
-        tenantUuid: string;
-        userUuid: string;
-        storeUuid: string;
-        data: any;
-        timestamp: string;
-        deviceId: string;
-    }) {
-        // Find active time entry
-        const timeEntry = await prisma.timeEntry.findFirst({
-            where: {
-                userUuid: input.userUuid,
-                storeUuid: input.storeUuid,
-                clockOutAt: null,
-            },
+    private static async syncClockOut({ tenantUuid, userUuid, storeUuid, action, within }: ActionInput): Promise<SyncOutcome> {
+        const { data, timestamp, deviceId } = action;
+        const timeEntry = await within.tx.timeEntry.findFirst({
+            where: { userUuid, storeUuid, clockOutAt: null },
+            select: { uuid: true },
         });
 
         if (!timeEntry) {
             // Conflict: no active clock-in found
-            await prisma.staffApprovalRequest.create({
+            await within.tx.staffApprovalRequest.create({
                 data: {
-                    tenantUuid: input.tenantUuid,
-                    storeUuid: input.storeUuid,
-                    requestedBy: input.userUuid,
+                    tenantUuid,
+                    storeUuid,
+                    requestedBy: userUuid,
                     approvalType: "MISSED_CLOCK_OUT",
                     requestData: {
-                        offlineTimestamp: input.timestamp,
-                        latitude: input.data.latitude,
-                        longitude: input.data.longitude,
+                        offlineTimestamp: timestamp,
+                        latitude: data.latitude,
+                        longitude: data.longitude,
                     },
                     status: "PENDING",
                 },
@@ -324,32 +385,24 @@ export class OfflineSyncService {
             return { conflict: true, reason: "NO_ACTIVE_CLOCK_IN" };
         };
 
-        // No conflict - perform clock out
         await TimeEntryService.clockOut({
-            userUuid: input.userUuid,
-            storeUuid: input.storeUuid,
-            deviceId: input.deviceId,
-            latitude: input.data.latitude,
-            longitude: input.data.longitude,
+            userUuid,
+            storeUuid,
+            deviceId,
+            latitude: data.latitude,
+            longitude: data.longitude,
+            occurredAt: new Date(timestamp),
+            within,
         });
 
         return { conflict: false, synced: true };
     }
 
-    private static async syncBreakStart(input: {
-        tenantUuid: string;
-        userUuid: string;
-        storeUuid: string;
-        data: any;
-        timestamp: string;
-    }) {
-        const timeEntry = await prisma.timeEntry.findFirst({
-            where: {
-                uuid: input.data.timeEntryUuid,
-                tenantUuid: input.tenantUuid,
-                storeUuid: input.storeUuid,
-                userUuid: input.userUuid,
-            },
+    // A device that clocked in offline knows no timeEntryUuid: the open entry
+    private static async syncBreakStart({ tenantUuid, userUuid, storeUuid, action, within }: ActionInput): Promise<SyncOutcome> {
+        const { timeEntryUuid, breakType } = action.data;
+        const timeEntry = await within.tx.timeEntry.findFirst({
+            where: { tenantUuid, storeUuid, userUuid, ...(timeEntryUuid ? { uuid: timeEntryUuid } : { clockOutAt: null }) },
             select: { uuid: true },
         });
 
@@ -359,30 +412,25 @@ export class OfflineSyncService {
 
         await TimeEntryService.startBreak({
             timeEntryUuid: timeEntry.uuid,
-            breakType: input.data.breakType,
-            userUuid: input.userUuid,
+            breakType,
+            userUuid,
+            occurredAt: new Date(action.timestamp),
+            within,
         });
 
         return { conflict: false, synced: true };
     }
 
-    private static async syncBreakEnd(input: {
-        tenantUuid: string;
-        userUuid: string;
-        storeUuid: string;
-        data: any;
-        timestamp: string;
-    }) {
+    // Likewise without a breakEntryUuid: the open break
+    private static async syncBreakEnd({ tenantUuid, userUuid, storeUuid, action, within }: ActionInput): Promise<SyncOutcome> {
+        const { breakEntryUuid } = action.data;
         // Break must belong to one of this user's time entries at this store
-        const breakEntry = await prisma.breakEntry.findFirst({
+        const breakEntry = await within.tx.breakEntry.findFirst({
             where: {
-                uuid: input.data.breakEntryUuid,
-                timeEntry: {
-                    tenantUuid: input.tenantUuid,
-                    storeUuid: input.storeUuid,
-                    userUuid: input.userUuid,
-                },
+                ...(breakEntryUuid ? { uuid: breakEntryUuid } : { breakEnd: null }),
+                timeEntry: { tenantUuid, storeUuid, userUuid },
             },
+            orderBy: { breakStart: "desc" },
             select: { uuid: true },
         });
 
@@ -392,22 +440,27 @@ export class OfflineSyncService {
 
         await TimeEntryService.endBreak({
             breakEntryUuid: breakEntry.uuid,
-            userUuid: input.userUuid,
+            userUuid,
+            occurredAt: new Date(action.timestamp),
+            within,
         });
 
         return { conflict: false, synced: true };
     }
 
-    private static async syncCashCount(input: {
-        tenantUuid: string;
-        userUuid: string;
-        storeUuid: string;
-        data: any;
-        timestamp: string;
-    }) {
-        const drawer = await prisma.cashDrawer.findFirst({
+    // For records with nowhere to flag it: the device's time if believable
+    private static believable(timestamp: string): Date {
+        const at = new Date(timestamp);
+        return isWithinOfflineWindow(at) ? at : new Date();
+    }
+
+    private static async syncCashCount(input: ActionInput): Promise<SyncOutcome> {
+        const { data, timestamp } = input.action;
+        const { tx } = input.within;
+        if (!data.drawerUuid) return { conflict: true, reason: "DRAWER_NOT_FOUND" };
+        const drawer = await tx.cashDrawer.findFirst({
             where: {
-                uuid: input.data.drawerUuid,
+                uuid: data.drawerUuid,
                 tenantUuid: input.tenantUuid,
                 storeUuid: input.storeUuid,
             },
@@ -418,12 +471,8 @@ export class OfflineSyncService {
             return { conflict: true, reason: "DRAWER_NOT_FOUND" };
         }
 
-        const countType = Object.values(CountType).includes(input.data.countType)
-            ? (input.data.countType as CountType)
-            : undefined;
-
         // Whitelist denomination fields; never spread client data into the row
-        const raw = input.data.denominations ?? {};
+        const raw = data.denominations ?? {};
         const counts: Record<string, number> = {};
         let totalCoins = 0;
         let totalBills = 0;
@@ -440,12 +489,12 @@ export class OfflineSyncService {
         }
 
         // Cash counts are usually final, so just record it
-        await prisma.cashCount.create({
+        await tx.cashCount.create({
             data: {
                 cashDrawerUuid: drawer.uuid,
-                countType,
+                countType: data.countType,
                 countedBy: input.userUuid,
-                countedAt: new Date(input.timestamp),
+                countedAt: this.believable(timestamp),
                 ...counts,
                 totalCoins,
                 totalBills,
@@ -456,15 +505,13 @@ export class OfflineSyncService {
         return { conflict: false, synced: true };
     }
 
-    private static async syncAnnouncementRead(input: {
-        tenantUuid: string;
-        userUuid: string;
-        storeUuid: string;
-        data: any;
-    }) {
-        const announcement = await prisma.shiftAnnouncement.findFirst({
+    private static async syncAnnouncementRead(input: ActionInput): Promise<SyncOutcome> {
+        const { data } = input.action;
+        const { tx } = input.within;
+        if (!data.announcementUuid) return { conflict: true, reason: "ANNOUNCEMENT_NOT_FOUND" };
+        const announcement = await tx.shiftAnnouncement.findFirst({
             where: {
-                uuid: input.data.announcementUuid,
+                uuid: data.announcementUuid,
                 tenantUuid: input.tenantUuid,
                 OR: [{ storeUuid: input.storeUuid }, { storeUuid: null }],
             },
@@ -472,7 +519,7 @@ export class OfflineSyncService {
         });
 
         if (announcement && !announcement.readBy.includes(input.userUuid)) {
-            await prisma.shiftAnnouncement.update({
+            await tx.shiftAnnouncement.update({
                 where: { uuid: announcement.uuid },
                 data: {
                     readBy: {
@@ -485,17 +532,14 @@ export class OfflineSyncService {
         return { conflict: false, synced: true };
     }
 
-    private static async syncTaskUpdate(input: {
-        tenantUuid: string;
-        userUuid: string;
-        storeUuid: string;
-        data: any;
-        timestamp: string;
-    }) {
+    private static async syncTaskUpdate(input: ActionInput): Promise<SyncOutcome> {
+        const { data, timestamp } = input.action;
+        const { tx } = input.within;
+        if (!data.taskUuid) return { conflict: true, reason: "TASK_NOT_FOUND" };
         // Staff can only update tasks assigned to them at this store
-        const task = await prisma.staffTask.findFirst({
+        const task = await tx.staffTask.findFirst({
             where: {
-                uuid: input.data.taskUuid,
+                uuid: data.taskUuid,
                 tenantUuid: input.tenantUuid,
                 storeUuid: input.storeUuid,
                 assignedTo: input.userUuid,
@@ -507,21 +551,17 @@ export class OfflineSyncService {
             return { conflict: true, reason: "TASK_NOT_FOUND" };
         }
 
-        if (!Object.values(TaskStatus).includes(input.data.status)) {
-            throw new Error(`INVALID_TASK_STATUS: ${input.data.status}`);
-        }
-        const status = input.data.status as TaskStatus;
+        const { status } = data;
+        if (!status) throw new Error("INVALID_TASK_STATUS");
         const isCompleted = status === TaskStatus.COMPLETED;
 
-        await prisma.staffTask.update({
+        await tx.staffTask.update({
             where: { uuid: task.uuid },
             data: {
                 status,
-                completedAt: isCompleted ? new Date(input.timestamp) : undefined,
+                completedAt: isCompleted ? this.believable(timestamp) : undefined,
                 completedBy: isCompleted ? input.userUuid : undefined,
-                completionNotes: typeof input.data.completionNotes === "string"
-                    ? input.data.completionNotes
-                    : undefined,
+                completionNotes: data.completionNotes,
             },
         });
 
@@ -617,6 +657,9 @@ export class OfflineSyncService {
         });
 
         if (!membership) {
+            if (!(await StoreStatusService.belongsToTenant(input.storeUuid, input.tenantUuid))) {
+                throw new AppError(404, "STORE_NOT_FOUND", "Store not found");
+            }
             throw new Error("STORE_ACCESS_DENIED");
         }
     }

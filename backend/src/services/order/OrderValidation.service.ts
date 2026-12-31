@@ -1,5 +1,4 @@
 import prisma from "../../config/prisma.ts"
-import { InventoryService } from "../inventory/inventory.service.ts";
 import { ProductOptionService } from "../products/productOption.service.ts";
 import { StoreHoursService } from "../store/StoreHours.service.ts";
 
@@ -47,19 +46,9 @@ export class OrderValidationService{
                 continue;
             }
     
-            // Check stock
-            if (product.trackInventory) {
-                const hasStock = await InventoryService.checkStock({
-                    tenantUuid: input.tenantUuid,
-                    storeUuid: input.storeUuid,
-                    productUuid: item.productUuid,
-                    requestedQuantity: item.quantity,
-                });
-        
-                if (!hasStock) {
-                    errors.push(`${product.name} is out of stock`);
-                }
-            };
+            // Stock is not checked here: reserving it is the check
+            // (InventoryOrderService.reserveForOrder), and the only one that
+            // holds against another order at the same time
     
             // Check quantity limits
             if (item.quantity < product.minOrderQuantity) {

@@ -1,5 +1,6 @@
 import { RefundStatus } from "@prisma/client";
 import { z } from "zod";
+import { minorUnits, offlineCaptureSchema } from "./sync.validator.ts";
  
 // ── Cashier Payment ─────────────────────────────────────────────────────────
  
@@ -7,22 +8,28 @@ export const processPaymentSchema = z
     .object({
         orderUuid: z.string().uuid(),
         paymentMethod: z.enum(["CASH", "CARD_TERMINAL"]),
-        amount: z.number().positive().optional(), // Optional — service validates against order total
-        amountTendered: z.number().positive().optional(),
-        changeGiven: z.number().min(0).optional(),
+        amount: minorUnits, // Must equal the order's total
+        amountTendered: minorUnits.positive().optional(),
+        changeGiven: minorUnits.optional(),
+        // Cash taken while offline: says what was tendered instead of the two above
+        offlineCapture: offlineCaptureSchema.optional(),
         terminalId: z.string().optional(),
         receiptNumber: z.string().optional(),
         notes: z.string().max(500).optional(),
     })
     .refine(
         (data) => {
-            if (data.paymentMethod === "CASH") {
+            if (data.paymentMethod === "CASH" && !data.offlineCapture) {
                 return data.amountTendered !== undefined && data.changeGiven !== undefined;
             }
             return true;
         },
         { message: "amountTendered and changeGiven required for CASH payments" }
-    );
+    )
+    .refine((data) => !data.offlineCapture || data.paymentMethod === "CASH", {
+        message: "offlineCapture is for CASH payments",
+        path: ["offlineCapture"],
+    });
  
 export const voidPaymentSchema = z.object({
     voidReason: z.string().min(10, "Void reason must be at least 10 characters"),

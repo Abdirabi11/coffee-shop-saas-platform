@@ -19,9 +19,11 @@ router.use(requireTenantContext);
 // Process a cash or card-terminal payment against an order
 // Body: {
 //   orderUuid, paymentMethod: "CASH"|"CARD_TERMINAL",
-//   amount?, amountTendered?, changeGiven?,
-//   terminalId?, receiptNumber?, notes?
+//   amount (exactly the order's total), amountTendered?, changeGiven?,
+//   terminalId?, receiptNumber?, notes?,
+//   offlineCapture? { collectedAmount, amountTendered, changeGiven, soldAt, cashierUserUuid }
 // }
+// offlineCapture: the cash of a synced offline sale (POS token only)
 // Roles are checked at the order's own store (not a client-supplied
 // storeUuid), so a cashier can only take payments for their stores' orders
 router.post(

@@ -1,6 +1,6 @@
 import type { Request, Response } from "express";
 import { planLimitErrorResponse } from "../../services/billing/PlanLimit.service.ts";
-import { StaffManagementService } from "../../services/staff/StaffManagement.service.ts";
+import { PIN_FORMAT, StaffManagementService } from "../../services/staff/StaffManagement.service.ts";
 import { PermissionManagementService } from "../../services/staff/PermissionManagement.service.ts";
 import prisma from "../../config/prisma.ts";
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
@@ -48,10 +48,10 @@ export class StaffManagementController {
                 });
             };
 
-            if (!pin || !/^\d{4}$/.test(pin)) {
+            if (!PIN_FORMAT.test(pin)) {
                 return res.status(400).json({
                     error: "VALIDATION_ERROR",
-                    message: "PIN must be 4 digits",
+                    message: "PIN must be 4 to 6 digits",
                 });
             };
 
@@ -340,52 +340,6 @@ export class StaffManagementController {
         }
     }
 
-    //POST /api/staff/auth/pin
-    static async authenticatePin(req: Request, res: Response) {
-        try {
-            const { pin, storeUuid, deviceId } = req.body;
-
-            if (!pin || !storeUuid || !deviceId) {
-                return res.status(400).json({
-                    error: "VALIDATION_ERROR",
-                    message: "PIN, storeUuid, and deviceId are required",
-                });
-            }
-
-            const result = await StaffManagementService.authenticateWithPIN({
-                pin,
-                storeUuid,
-                deviceId,
-            });
-
-            return res.status(200).json({
-                success: true,
-                user: {
-                    uuid: result.user.uuid,
-                    firstName: result.user.firstName,
-                    lastName: result.user.lastName,
-                    role: result.role,
-                },
-            });
-
-        } catch (error: any) {
-            if (error.message === "INVALID_PIN") {
-                return res.status(401).json({
-                    error: "INVALID_PIN",
-                    message: "Invalid PIN",
-                });
-            }
-            if (error.message === "STORE_INACTIVE") {
-                return res.status(409).json({ error: "STORE_INACTIVE", message: "This store is not operating" });
-            }
-
-            return res.status(500).json({
-                error: "INTERNAL_SERVER_ERROR",
-                message: error.message,
-            });
-        }
-    }
-
     //POST /api/staff/:userUuid/reset-pin
     static async resetPin(req: Request, res: Response) {
         try {
@@ -413,7 +367,7 @@ export class StaffManagementController {
                 return res.status(error.status).json({ error: error.code });
             }
             if (error.message === "PIN_INVALID_FORMAT") {
-                return res.status(400).json({ error: "VALIDATION_ERROR", message: "PIN must be 4 digits" });
+                return res.status(400).json({ error: "VALIDATION_ERROR", message: "PIN must be 4 to 6 digits" });
             }
             return res.status(500).json({
                 error: "INTERNAL_SERVER_ERROR",

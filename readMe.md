@@ -19,17 +19,18 @@ EVC Plus, cash and card terminals.
 
 ## Getting started
 
-You need Node 24, PostgreSQL and an Upstash Redis database.
+You need Node 24, pnpm, PostgreSQL and an Upstash Redis database. This is a pnpm
+workspace with one lockfile at the root: don't run `npm install` in it.
 
 ```sh
+pnpm install                # every package; also generates the Prisma client
+docker compose -f infra/docker-compose.yml up -d postgres   # or your own PostgreSQL
 cd backend
-npm install
 cp .env.example .env        # then replace the placeholders
-npm run db:preflight        # is DATABASE_URL local, and does it answer?
-npx prisma migrate deploy
-npx prisma generate
-npm run seed                # optional: demo data, local development only
-npm run dev
+pnpm db:preflight           # is DATABASE_URL local, and does it answer?
+pnpm prisma migrate deploy
+pnpm seed                   # optional: demo data, local development only
+pnpm dev
 ```
 
 The server listens on `PORT` (5004 by default). A missing or invalid variable
@@ -37,28 +38,32 @@ stops it at boot with a list of names.
 
 ## Commands
 
-Run these in `backend/`.
+From the repo root, `pnpm typecheck`, `pnpm lint`, `pnpm test` and `pnpm build`
+cover every package. Run these in `backend/`:
 
 | Command | What it does |
 |---|---|
-| `npm run dev` | Server with reload. Also runs the scheduled jobs, unless `RUN_JOBS=false` |
-| `npm run build` | Clears `dist/`, generates the Prisma client, compiles `src/server.ts` and what it imports |
-| `npm start` | Runs the build |
-| `npm run typecheck` | Type-checks the code the server uses. Must report 0 errors |
-| `npm run db:preflight` | Read-only check that `DATABASE_URL` is local and answers |
-| `npm run seed` | Writes demo data to the database |
+| `pnpm dev` | Server with reload. Also runs the scheduled jobs, unless `RUN_JOBS=false` |
+| `pnpm build` | Clears `dist/`, generates the Prisma client, compiles `src/server.ts` and what it imports |
+| `pnpm start` | Runs the build |
+| `pnpm typecheck` | Type-checks the code the server uses. Must report 0 errors |
+| `pnpm db:preflight` | Read-only check that `DATABASE_URL` is local and answers |
+| `pnpm seed` | Writes demo data to the database |
 | `node scripts/list-unreachable.mjs` | Lists files in `src/` that nothing imports |
-| `npx tsx scripts/run-job.ts <JobName>` | Runs one scheduled job now. Without a name, lists them |
-| `npx tsx scripts/test-<name>.ts` | One integration test. They write to the database: local only |
-| `npx tsx scripts/bootstrap-platform.ts` | Creates the first super admin and default plans on an empty platform |
+| `pnpm tsx scripts/run-job.ts <JobName>` | Runs one scheduled job now. Without a name, lists them |
+| `pnpm tsx scripts/test-<name>.ts` | One integration test. They write to the database: local only |
+| `pnpm tsx scripts/bootstrap-platform.ts` | Creates the first super admin and default plans on an empty platform |
 
 ## Running in production
 
+`backend/Dockerfile` builds the image, from the repo root. Without Docker:
+
 ```sh
-npm ci
-npm run build
-npx prisma migrate deploy
-NODE_ENV=production npm start
+pnpm install --frozen-lockfile
+cd backend
+pnpm build
+pnpm prisma migrate deploy
+NODE_ENV=production node --enable-source-maps dist/server.js
 ```
 
 - `GET /api/health` answers 200 while the process is up. `GET /api/health/ready`

@@ -1,4 +1,4 @@
-import { OrderStatus, OrderType, Prisma } from "@prisma/client";
+import { OrderStatus, type OrderType, Prisma } from "@prisma/client";
 import prisma from "../../config/prisma.ts"
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
 import { MetricsService } from "../../infrastructure/observability/MetricsService.ts";
@@ -10,8 +10,9 @@ import { OrderPricingService } from "../order/OrderPricing.service.ts";
 import { MANUALLY_SETTABLE_STATUSES, OrderStatusService } from "../order/OrderStatus.service.ts";
 import { StoreStatusService } from "../store/StoreStatus.service.ts";
 import { EventBus } from "../../events/eventBus.ts";
-
-const MAX_SYNC_ITEMS = 100;
+import { AppError } from "../../utils/AppError.ts";
+import { OfflineSyncService } from "../staff/OfflineSync.service.ts";
+import { isWithinOfflineWindow, syncItemsSchema, type OfflineSale } from "../../validators/sync.validator.ts";
 
 export interface SyncOrderItem {
     productUuid: string;
@@ -29,14 +30,17 @@ export interface SyncOrderItem {
 export interface SyncPayload {
     clientOrderUuid: string; // Generated on mobile; doubles as the idempotency key
     storeUuid: string;
-    orderType: string;
-    items: SyncOrderItem[];
+    orderType: OrderType;
+    items: unknown; // validateItems
     totalAmount?: number;
     status: string;
-    createdAt: string; // Client timestamp
-    lastModifiedAt: string;
+    createdAt?: string; // Client timestamp
+    lastModifiedAt?: string;
     tableNumber?: string;
     customerNotes?: string;
+    // Cash already taken for goods already sold. The order is then recorded
+    // whatever happened since to stock or to the product.
+    offlineSale?: OfflineSale;
 }
 
 export interface OrderSyncResult {
@@ -69,6 +73,8 @@ export class OrderSyncService{
         deviceId: string;
         // CREATE retries always replay; only UPDATE may change status
         operation?: string;
+        // The POS token's store; undefined for a normal login
+        posStoreUuid?: string;
     }): Promise<OrderSyncResult> {
         const clientOrderUuid = input.clientOrder.clientOrderUuid;
 
@@ -79,17 +85,27 @@ export class OrderSyncService{
 
         // Throws STORE_ACCESS_DENIED; deliberately outside the try below so
         // it isn't converted into a "requires manual review" result.
+        if (input.posStoreUuid && input.posStoreUuid !== input.clientOrder.storeUuid) {
+            throw new Error("STORE_ACCESS_DENIED");
+        }
         const storeUuid = await this.assertStoreAccess({
             tenantUuid: input.tenantUuid,
             userUuid: input.userUuid,
             storeUuid: input.clientOrder.storeUuid,
         });
-        // A deactivated store takes no orders, offline ones included
-        await StoreStatusService.assertOperational(storeUuid);
+        // A deactivated store takes no orders, offline ones included, except
+        // a sale a till made before the store closed: that cash is taken
+        const { offlineSale } = input.clientOrder;
+        const closedSince = input.posStoreUuid && offlineSale
+            ? await StoreStatusService.closedSince(input.tenantUuid, storeUuid)
+            : null;
+        if (!closedSince || !offlineSale || new Date(offlineSale.soldAt) >= closedSince) {
+            await StoreStatusService.assertOperational(storeUuid);
+        }
 
         try {
-            // TODO(schema): add Order.clientOrderUuid (@@unique with tenantUuid)
-            // so the client id isn't reused as the global primary key.
+            // The client's uuid is the primary key, which is what makes a
+            // retry a replay
             const existing = await this.findOrder(input.tenantUuid, clientOrderUuid);
 
             if (existing) {
@@ -137,7 +153,7 @@ export class OrderSyncService{
 
             return {
                 success: false,
-                error: error.message,
+                error: error instanceof AppError ? error.code : error.message,
                 requiresManualReview: true,
             };
         }
@@ -150,16 +166,17 @@ export class OrderSyncService{
         storeUuid: string;
         clientOrder: SyncPayload;
         deviceId: string;
+        posStoreUuid?: string;
     }): Promise<OrderSyncResult> {
         const { tenantUuid, storeUuid, clientOrder } = input;
+        const { offlineSale } = clientOrder;
+        const takenBy = offlineSale ? await this.offlineCashier(input, offlineSale) : input.userUuid;
         const items = this.validateItems(clientOrder.items);
 
-        const orderType = Object.values(OrderType).includes(clientOrder.orderType as OrderType)
-            ? (clientOrder.orderType as OrderType)
-            : OrderType.DINE_IN;
-
         // Price from the server's menu. Client prices are ignored entirely.
-        const menu = await MenuService.getStoreMenu({ tenantUuid, storeUuid });
+        const menu = offlineSale
+            ? await OrderPricingService.offlineCatalog(tenantUuid, storeUuid, items.map((i) => i.productUuid))
+            : await MenuService.getStoreMenu({ tenantUuid, storeUuid });
         const menuVersion = await MenuSnapshotService.versionForOrder({ tenantUuid, storeUuid });
         const pricing = await OrderPricingService.resolveItems(tenantUuid, storeUuid, menu, items);
 
@@ -177,11 +194,11 @@ export class OrderSyncService{
                     tenantUuid,
                     storeUuid,
                     tenantUserUuid: input.tenantUserUuid,
-                    // Synced by staff assigned to the store (assertStoreAccess):
-                    // credit them as the order taker, as attribution does
-                    takenBy: input.userUuid,
+                    // Staff assigned to the store: whoever synced it
+                    // (assertStoreAccess), or the cashier the offline sale names
+                    takenBy,
                     orderNumber,
-                    orderType,
+                    orderType: clientOrder.orderType,
                     tableNumber: typeof clientOrder.tableNumber === "string" ? clientOrder.tableNumber : undefined,
                     customerNotes: typeof clientOrder.customerNotes === "string" ? clientOrder.customerNotes : undefined,
                     // New orders always start PENDING; PAID comes from the
@@ -211,10 +228,24 @@ export class OrderSyncService{
                             serviceCharge: pricing.serviceCharge,
                             total: pricing.totalAmount,
                         },
+                        // What really changed hands. Evidence only: the order
+                        // is owed at the server's total.
+                        ...(offlineSale && {
+                            offlineSale: {
+                                ...offlineSale,
+                                variance: offlineSale.collectedAmount - pricing.totalAmount,
+                                syncedBy: input.userUuid,
+                            },
+                        }),
                     },
-                    // TODO(schema): syncVersion, lastSyncedAt, syncSource and
-                    // deviceId columns don't exist on Order yet; deviceId and
-                    // client timestamps are kept in pricingSnapshot for now.
+                    // CLIENT marks an offline sale: never auto-cancelled, and
+                    // its stock is taken as far as it goes
+                    ...(offlineSale && {
+                        syncSource: "CLIENT",
+                        clientOrderUuid: clientOrder.clientOrderUuid,
+                        deviceId: input.deviceId,
+                        lastSyncedAt: new Date(),
+                    }),
                 },
             });
 
@@ -249,6 +280,7 @@ export class OrderSyncService{
                     productUuid: i.productUuid,
                     quantity: i.quantity,
                 })),
+                allowShortfall: !!offlineSale,
                 tx,
             });
 
@@ -292,6 +324,16 @@ export class OrderSyncService{
         };
     }
 
+    // The cashier who made an offline sale, once the claim holds up
+    private static async offlineCashier(
+        input: { tenantUuid: string; userUuid: string; storeUuid: string; posStoreUuid?: string },
+        sale: OfflineSale
+    ): Promise<string> {
+        if (!input.posStoreUuid) throw new AppError(403, "OFFLINE_SALE_NOT_ALLOWED", "Offline sales are synced from an unlocked till");
+        if (!isWithinOfflineWindow(new Date(sale.soldAt))) throw new AppError(400, "OFFLINE_SALE_TIME_INVALID", "soldAt is more than 72 hours ago or in the future");
+        return OfflineSyncService.resolveActor({ ...input, actorUserUuid: sale.cashierUserUuid });
+    }
+
     //Handle a sync for an order the server already has
     //
     // A retry of the original create carries the same status the order was
@@ -313,7 +355,7 @@ export class OrderSyncService{
         }
 
         // Last-write-wins on the client's claimed modification time
-        const clientTimestamp = new Date(clientOrder.lastModifiedAt);
+        const clientTimestamp = new Date(clientOrder.lastModifiedAt ?? NaN);
         if (!(clientTimestamp > serverOrder.updatedAt)) {
             logWithContext("info", "[OrderSync] Server version is newer - keeping server", {
                 orderUuid: serverOrder.uuid,
@@ -384,31 +426,12 @@ export class OrderSyncService{
     }
 
     private static validateItems(items: unknown): SyncOrderItem[] {
-        if (!Array.isArray(items) || items.length === 0) {
-            throw new Error("ORDER_EMPTY");
-        }
-        if (items.length > MAX_SYNC_ITEMS) {
-            throw new Error("TOO_MANY_ITEMS");
-        }
+        const parsed = syncItemsSchema.safeParse(items);
+        if (parsed.success) return parsed.data;
 
-        return items.map((item: any) => {
-            if (typeof item?.productUuid !== "string" || !Number.isInteger(item.quantity) || item.quantity <= 0) {
-                throw new Error("INVALID_ORDER_ITEM");
-            }
-            return {
-                productUuid: item.productUuid,
-                quantity: item.quantity,
-                specialInstructions: typeof item.specialInstructions === "string"
-                    ? item.specialInstructions
-                    : undefined,
-                modifiers: Array.isArray(item.modifiers)
-                    ? item.modifiers.map((m: any) => ({
-                        optionUuid: String(m?.optionUuid),
-                        quantity: Number.isInteger(m?.quantity) && m.quantity > 0 ? m.quantity : 1,
-                    }))
-                    : undefined,
-            };
-        });
+        const [issue] = parsed.error.issues;
+        if (issue.path.length > 0) throw new Error("INVALID_ORDER_ITEM");
+        throw new Error(issue.code === "too_big" ? "TOO_MANY_ITEMS" : "ORDER_EMPTY");
     }
 
     //Get pending changes for client
@@ -424,8 +447,6 @@ export class OrderSyncService{
                 tenantUuid: input.tenantUuid,
                 storeUuid: input.storeUuid,
                 updatedAt: { gt: input.lastSyncTimestamp },
-                // TODO(schema): Order has no deviceId column, so changes from
-                // the requesting device can't be excluded yet.
             },
             include: {
                 items: true,

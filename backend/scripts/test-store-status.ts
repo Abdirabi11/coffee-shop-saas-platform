@@ -1,7 +1,7 @@
 // LOCAL STORE STATUS CHECKS
 // Deactivates and reactivates a store over HTTP: refused while a drawer, an
 // order or a time entry is open; once closed it takes no orders, clock-ins,
-// PIN logins or drawers, and its live dashboards are cut off; it only opens
+// PIN unlocks or drawers, and its live dashboards are cut off; it only opens
 // again if the plan has room. Then the tenant header of the public category
 // list, and the payment providers /start accepts. Mounts the real routers and
 // DashboardSocket on a throwaway port. Every run creates its own users and
@@ -33,6 +33,8 @@ const { WebSocket } = await import("ws");
 const { DashboardSocket } = await import("../src/websockets/DashboardSocket.ts");
 const { default: storeRoutes } = await import("../src/routes/store/store.routes.ts");
 const { default: staffRoutes } = await import("../src/routes/staff/staff.routes.ts");
+const { default: posRoutes } = await import("../src/routes/pos/pos.routes.ts");
+const { TerminalService } = await import("../src/services/pos/Terminal.service.ts");
 const { default: orderRoutes } = await import("../src/routes/order/order.routes.ts");
 const { default: menuRoutes } = await import("../src/routes/menu/menu.routes.ts");
 const { default: paymentRoutes } = await import("../src/routes/payment/Payment.routes.ts");
@@ -139,6 +141,7 @@ async function main() {
     app.use(express.json());
     app.use("/api/store", storeRoutes);
     app.use("/api/staff", staffRoutes);
+    app.use("/api/pos", posRoutes);
     app.use("/api/order", orderRoutes);
     app.use("/api/menu", menuRoutes);
     app.use("/api/payments", paymentRoutes);
@@ -156,7 +159,13 @@ async function main() {
     const reactivate = (who: Session | undefined, storeUuid = one) => call("POST", `/store/${storeUuid}/reactivate`, who);
     const order = () => call("POST", "/order", cashier, { storeUuid: one, orderType: "TAKEAWAY", items: [{ productUuid: product.uuid, quantity: 1 }] }, { "idempotency-key": crypto.randomUUID() });
     const clockIn = () => call("POST", "/staff/time-entry/clock-in", cashier, { storeUuid: one, deviceId: "till" });
-    const unlock = () => call("POST", "/staff/auth/pin", cashier, { pin: "4821", storeUuid: one, deviceId: "till" });
+    const till = await TerminalService.register({
+        tenantUuid, storeUuid: one, name: "Till", deviceId: "till",
+        actor: { userUuid: manager.user.uuid, tenantUserUuid: manager.member.uuid, ipAddress: "127.0.0.1", userAgent: "test" },
+    });
+    const unlock = () => call("POST", "/pos/unlock", undefined, { pin: "4821", userUuid: cashier.user.uuid }, {
+        "x-terminal-uuid": till.terminal.uuid, "x-terminal-secret": till.terminalSecret,
+    });
     const openDrawer = () => call("POST", "/staff/cash-drawer/open", cashier, { storeUuid: one, startingCash: 1000, terminalId: `T-${runId}` });
     const isActive = async (storeUuid: string) => (await call("GET", "/store", owner)).body.data.find((s: any) => s.uuid === storeUuid)?.isActive;
     const menuCategories = async () => (await call("GET", `/menu/${one}`, undefined, undefined, { "x-tenant-uuid": tenantUuid })).body.data.categories.length;

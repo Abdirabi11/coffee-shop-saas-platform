@@ -1,12 +1,84 @@
 import dayjs from "dayjs";
-import type { Prisma } from "@prisma/client";
+import type { BreakType, Prisma } from "@prisma/client";
 import prisma from "../../config/prisma.ts"
 import { MetricsService } from "../../infrastructure/observability/MetricsService.ts";
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
 import { EventBus } from "../../events/eventBus.ts";
 import { StoreStatusService } from "../store/StoreStatus.service.ts";
+import { isWithinOfflineWindow } from "../../validators/sync.validator.ts";
+
+type Tx = Prisma.TransactionClient;
+
+// Offline sync records an action and its result in one transaction: the
+// methods below then work inside it, and leave their events for its commit
+export type Within = { tx: Tx; afterCommit: Array<() => void> };
+
+// A difference this small between the device's time and ours needs no review
+const UNREMARKABLE_MS = 5 * 60 * 1000;
+
+const inTransaction = <T>(within: Within | undefined, work: (tx: Tx) => Promise<T>): Promise<T> =>
+    within ? work(within.tx) : prisma.$transaction(work);
+
+const joinReasons = (...reasons: Array<string | null | undefined>) => reasons.filter(Boolean).join("; ") || undefined;
 
 export class TimeEntryService {
+
+    // When a clock or break event happened (docs/plan/ARCHITECTURE.md §6.6).
+    // Without occurredAt: now. With it, the device's time if it is recent,
+    // follows the entry's previous event and clashes with no other entry;
+    // otherwise our own. A `flag` is why somebody should look at it.
+    private static async resolveTime(input: {
+        occurredAt?: Date;
+        previousEvent?: Date;
+        clashes?: (at: Date) => Promise<boolean>;
+    }): Promise<{ at: Date; flag?: string }> {
+        const now = new Date();
+        const { occurredAt, previousEvent } = input;
+        if (!occurredAt) return { at: now };
+
+        const problem =
+            !isWithinOfflineWindow(occurredAt, now) ? "is more than 72 hours ago or in the future"
+            : previousEvent && occurredAt < previousEvent ? "is before the previous clock or break event"
+            : (await input.clashes?.(occurredAt)) ? "overlaps another time entry"
+            : null;
+
+        if (problem) {
+            // The previous event may be up to two minutes ahead of our clock
+            const at = previousEvent && previousEvent > now ? previousEvent : now;
+            return { at, flag: `Device time ${occurredAt.toISOString()} ${problem}; recorded at server time ${at.toISOString()}` };
+        }
+        const remarkable = Math.abs(now.getTime() - occurredAt.getTime()) > UNREMARKABLE_MS;
+        return {
+            at: occurredAt,
+            flag: remarkable ? `Recorded offline at ${occurredAt.toISOString()}, synced at ${now.toISOString()}` : undefined,
+        };
+    }
+
+    // The latest thing that happened on an entry
+    private static async lastEvent(tx: Tx, entry: { uuid: string; clockInAt: Date }): Promise<Date> {
+        const breaks = await tx.breakEntry.findMany({
+            where: { timeEntryUuid: entry.uuid },
+            select: { breakStart: true, breakEnd: true },
+        });
+        return new Date(Math.max(
+            entry.clockInAt.getTime(),
+            ...breaks.map((b) => (b.breakEnd ?? b.breakStart).getTime())
+        ));
+    }
+
+    private static async flagEntry(tx: Tx, entry: { uuid: string; approvalReason: string | null }, flag: string) {
+        await tx.timeEntry.update({
+            where: { uuid: entry.uuid },
+            data: { requiresApproval: true, approvalReason: joinReasons(entry.approvalReason, flag) },
+        });
+    }
+
+    // The caller's own entry, locked so its breaks and clock-out take turns
+    private static async lockEntry(tx: Tx, timeEntryUuid: string, userUuid: string) {
+        if (!timeEntryUuid || !userUuid) return null;
+        await tx.$queryRaw`SELECT 1 FROM "TimeEntry" WHERE "uuid" = ${timeEntryUuid} AND "userUuid" = ${userUuid} FOR UPDATE`;
+        return tx.timeEntry.findFirst({ where: { uuid: timeEntryUuid, userUuid } });
+    }
   
     //Clock in (offline-capable)
     static async clockIn(input: {
@@ -16,10 +88,13 @@ export class TimeEntryService {
         latitude?: number;
         longitude?: number;
         shiftUuid?: string; // If clocking in for scheduled shift
+        occurredAt?: Date; // When it happened, by the device's clock (resolveTime)
+        within?: Within;
     }) {
+        const client = input.within?.tx ?? prisma;
         try {
             // 1. Verify user has access to store
-            const userStore = await prisma.userStore.findUnique({
+            const userStore = await client.userStore.findUnique({
                 where: {
                     userUuid_storeUuid: {
                         userUuid: input.userUuid,
@@ -33,14 +108,14 @@ export class TimeEntryService {
             }
 
             // 2. The store must be operating
-            await StoreStatusService.assertOperational(input.storeUuid);
+            await StoreStatusService.assertOperational(input.storeUuid, client);
 
             // 3. Geofencing check (if coordinates provided)
             let distanceFromStore: number | undefined;
             let geofenceViolation = false;
 
             if (input.latitude && input.longitude) {
-                const store = await prisma.store.findUnique({
+                const store = await client.store.findUnique({
                     where: { uuid: input.storeUuid },
                     select: { latitude: true, longitude: true },
                 });
@@ -70,7 +145,7 @@ export class TimeEntryService {
             // store (being clocked in at two stores at once is paid twice),
             // and a shift only if it is theirs, at this store, and not
             // already worked.
-            const timeEntry = await prisma.$transaction(async (tx) => {
+            const timeEntry = await inTransaction(input.within, async (tx) => {
                 await tx.$queryRaw`SELECT 1 FROM "User" WHERE "uuid" = ${input.userUuid} FOR UPDATE`;
 
                 const existingEntry = await tx.timeEntry.findFirst({
@@ -82,6 +157,13 @@ export class TimeEntryService {
                         ? "ALREADY_CLOCKED_IN"
                         : "ALREADY_CLOCKED_IN_ELSEWHERE");
                 }
+
+                const { at, flag } = await this.resolveTime({
+                    occurredAt: input.occurredAt,
+                    clashes: async (when) => (await tx.timeEntry.count({
+                        where: { userUuid: input.userUuid, clockInAt: { lte: when }, clockOutAt: { gt: when } },
+                    })) > 0,
+                });
 
                 // Check if late (if scheduled shift exists)
                 let requiresApproval = false;
@@ -97,7 +179,7 @@ export class TimeEntryService {
                     }
 
                     const scheduledStart = dayjs(shift.scheduledStart);
-                    const actualStart = dayjs();
+                    const actualStart = dayjs(at);
                     const minutesLate = actualStart.diff(scheduledStart, "minute");
 
                     if (minutesLate > 5) {
@@ -124,14 +206,15 @@ export class TimeEntryService {
                         storeUuid: input.storeUuid,
                         userUuid: input.userUuid,
                         shiftUuid: shift?.uuid,
-                        clockInAt: new Date(),
+                        clockInAt: at,
                         clockInDevice: input.deviceId,
                         clockInLat: input.latitude,
                         clockInLng: input.longitude,
                         clockInDistanceM: distanceFromStore,
                         payRate: tenantUser?.payRate,
-                        requiresApproval: requiresApproval || geofenceViolation,
-                        approvalReason: approvalReason || (geofenceViolation ? "Geofence violation" : undefined),
+                        requiresApproval: requiresApproval || geofenceViolation || !!flag,
+                        approvalReason: joinReasons(approvalReason || (geofenceViolation ? "Geofence violation" : undefined), flag),
+                        syncedAt: input.occurredAt && new Date(),
                     },
                 });
 
@@ -141,7 +224,7 @@ export class TimeEntryService {
                         where: { uuid: shift.uuid },
                         data: {
                             status: "IN_PROGRESS",
-                            actualStart: new Date(),
+                            actualStart: at,
                         },
                     });
                 };
@@ -165,12 +248,14 @@ export class TimeEntryService {
             };
 
             // Emit event
-            EventBus.emit("STAFF_CLOCKED_IN", {
+            const announce = () => EventBus.emit("STAFF_CLOCKED_IN", {
                 timeEntryUuid: timeEntry.uuid,
                 userUuid: input.userUuid,
                 storeUuid: input.storeUuid,
                 requiresApproval: timeEntry.requiresApproval,
             });
+            if (input.within) input.within.afterCommit.push(announce);
+            else announce();
 
             return {
                 timeEntry,
@@ -199,29 +284,16 @@ export class TimeEntryService {
         deviceId: string;
         latitude?: number;
         longitude?: number;
+        occurredAt?: Date; // When it happened, by the device's clock (resolveTime)
+        within?: Within;
     }) {
+        const client = input.within?.tx ?? prisma;
         try {
-            // Find active time entry
-            const timeEntry = await prisma.timeEntry.findFirst({
-                where: {
-                    userUuid: input.userUuid,
-                    storeUuid: input.storeUuid,
-                    clockOutAt: null,
-                },
-                include: {
-                    shift: true,
-                },
-            });
-
-            if (!timeEntry) {
-                throw new Error("NOT_CLOCKED_IN");
-            }
-
             // Calculate distance from store (if coordinates provided)
             let distanceFromStore: number | undefined;
 
             if (input.latitude && input.longitude) {
-                const store = await prisma.store.findUnique({
+                const store = await client.store.findUnique({
                     where: { uuid: input.storeUuid },
                     select: { latitude: true, longitude: true },
                 });
@@ -236,12 +308,38 @@ export class TimeEntryService {
                 }
             }
 
-            const { updated, hoursWorked, totalPay } = await this.closeEntry(prisma, timeEntry, {
-                at: new Date(),
-                deviceId: input.deviceId,
-                latitude: input.latitude,
-                longitude: input.longitude,
-                distanceFromStore,
+            const { timeEntry, updated, hoursWorked, totalPay } = await inTransaction(input.within, async (tx) => {
+                // Find active time entry
+                const open = await tx.timeEntry.findFirst({
+                    where: { userUuid: input.userUuid, storeUuid: input.storeUuid, clockOutAt: null },
+                    select: { uuid: true },
+                });
+                const timeEntry = open && await this.lockEntry(tx, open.uuid, input.userUuid);
+                if (!timeEntry || timeEntry.clockOutAt) {
+                    throw new Error("NOT_CLOCKED_IN");
+                }
+
+                const { at, flag } = await this.resolveTime({
+                    occurredAt: input.occurredAt,
+                    previousEvent: input.occurredAt && await this.lastEvent(tx, timeEntry),
+                    clashes: async (when) => (await tx.timeEntry.count({
+                        where: {
+                            userUuid: input.userUuid,
+                            uuid: { not: timeEntry.uuid },
+                            clockInAt: { lt: when },
+                            clockOutAt: { gt: timeEntry.clockInAt },
+                        },
+                    })) > 0,
+                });
+                const closed = await this.closeEntry(tx, timeEntry, {
+                    at,
+                    deviceId: input.deviceId,
+                    latitude: input.latitude,
+                    longitude: input.longitude,
+                    distanceFromStore,
+                    autoReason: flag && joinReasons(timeEntry.approvalReason, flag),
+                });
+                return { timeEntry, ...closed };
             });
 
             logWithContext("info", "[TimeEntry] Clock out successful", {
@@ -257,13 +355,15 @@ export class TimeEntryService {
             MetricsService.histogram("time_entry.hours_worked", hoursWorked);
 
             // Emit event
-            EventBus.emit("STAFF_CLOCKED_OUT", {
+            const announce = () => EventBus.emit("STAFF_CLOCKED_OUT", {
                 timeEntryUuid: timeEntry.uuid,
                 userUuid: input.userUuid,
                 storeUuid: input.storeUuid,
                 hoursWorked,
                 totalPay,
             });
+            if (input.within) input.within.afterCommit.push(announce);
+            else announce();
 
             return updated;
 
@@ -281,9 +381,8 @@ export class TimeEntryService {
 
     // Clock-out bookkeeping for an open entry: hours, breaks, pay, and the
     // shift it belongs to. Shared by clockOut and by access revocation
-    // (removed staff are clocked out), which passes its transaction and an
-    // autoReason; that entry is flagged for approval rather than taken as
-    // the person's own clock-out. A break still open is ended at `at`.
+    // (removed staff are clocked out). An autoReason flags the entry for
+    // approval: it wasn't clocked out by the person, or not at the time. A break still open is ended at `at`.
     static async closeEntry(
         client: Prisma.TransactionClient,
         timeEntry: { uuid: string; clockInAt: Date; payRate: number | null; shiftUuid: string | null },
@@ -357,50 +456,44 @@ export class TimeEntryService {
 
     static async startBreak(input: {
         timeEntryUuid: string;
-        breakType: string;
+        breakType?: string;
         userUuid: string; // the caller; only their own time entry
+        occurredAt?: Date; // When it happened, by the device's clock (resolveTime)
+        within?: Within;
     }) {
-        // Someone else's (or no) entry reads as not found
-        const owned = await prisma.timeEntry.findFirst({
-            where: { uuid: input.timeEntryUuid, userUuid: input.userUuid },
-            select: { uuid: true, clockOutAt: true },
-        });
-        if (!owned) {
-            throw new Error("TIME_ENTRY_NOT_FOUND");
-        }
-        // A break belongs inside a shift that is still on the clock
-        if (owned.clockOutAt) {
-            throw new Error("NOT_CLOCKED_IN");
-        }
+        const breakEntry = await inTransaction(input.within, async (tx) => {
+            // Someone else's (or no) entry reads as not found
+            const timeEntry = await this.lockEntry(tx, input.timeEntryUuid, input.userUuid);
+            if (!timeEntry) {
+                throw new Error("TIME_ENTRY_NOT_FOUND");
+            }
+            // A break belongs inside a shift that is still on the clock
+            if (timeEntry.clockOutAt) {
+                throw new Error("NOT_CLOCKED_IN");
+            }
 
-        // Check if already on break
-        const activeBreak = await prisma.breakEntry.findFirst({
-            where: {
-                timeEntryUuid: input.timeEntryUuid,
-                breakEnd: null,
-            },
-        });
+            // Check if already on break
+            const activeBreak = await tx.breakEntry.findFirst({
+                where: { timeEntryUuid: timeEntry.uuid, breakEnd: null },
+            });
+            if (activeBreak) {
+                throw new Error("ALREADY_ON_BREAK");
+            }
 
-        if (activeBreak) {
-            throw new Error("ALREADY_ON_BREAK");
-        }
+            const { at, flag } = await this.resolveTime({
+                occurredAt: input.occurredAt,
+                previousEvent: input.occurredAt && await this.lastEvent(tx, timeEntry),
+            });
+            if (flag) await this.flagEntry(tx, timeEntry, flag);
 
-        const timeEntry = await prisma.timeEntry.findUnique({
-            where: { uuid: input.timeEntryUuid },
-            include: { shift: true },
-        });
-
-        if (!timeEntry) {
-            throw new Error("TIME_ENTRY_NOT_FOUND");
-        };
-
-        const breakEntry = await prisma.breakEntry.create({
-            data: {
-                timeEntryUuid: input.timeEntryUuid,
-                shiftUuid: timeEntry.shiftUuid,
-                breakStart: new Date(),
-                breakType: input.breakType as any,
-            },
+            return tx.breakEntry.create({
+                data: {
+                    timeEntryUuid: timeEntry.uuid,
+                    shiftUuid: timeEntry.shiftUuid,
+                    breakStart: at,
+                    breakType: input.breakType as BreakType | undefined,
+                },
+            });
         });
 
         logWithContext("info", "[TimeEntry] Break started", {
@@ -414,33 +507,41 @@ export class TimeEntryService {
     static async endBreak(input: {
         breakEntryUuid: string;
         userUuid: string; // the caller; only their own break
+        occurredAt?: Date; // When it happened, by the device's clock (resolveTime)
+        within?: Within;
     }) {
-        // Someone else's break reads as not found
-        const breakEntry = await prisma.breakEntry.findFirst({
-            where: { uuid: input.breakEntryUuid, timeEntry: { userUuid: input.userUuid } },
-        });
-
-        if (!breakEntry) {
+        if (!input.breakEntryUuid || !input.userUuid) {
             throw new Error("BREAK_NOT_FOUND");
         }
 
-        if (breakEntry.breakEnd) {
-            throw new Error("BREAK_ALREADY_ENDED");
-        }
+        const updated = await inTransaction(input.within, async (tx) => {
+            // Someone else's break reads as not found
+            const owned = { uuid: input.breakEntryUuid, timeEntry: { userUuid: input.userUuid } };
+            const found = await tx.breakEntry.findFirst({ where: owned, select: { timeEntryUuid: true } });
+            const timeEntry = found && await this.lockEntry(tx, found.timeEntryUuid, input.userUuid);
+            const breakEntry = timeEntry && await tx.breakEntry.findFirst({ where: owned });
+            if (!breakEntry) {
+                throw new Error("BREAK_NOT_FOUND");
+            }
+            if (breakEntry.breakEnd) {
+                throw new Error("BREAK_ALREADY_ENDED");
+            }
 
-        const duration = dayjs().diff(dayjs(breakEntry.breakStart), "minute");
-
-        const updated = await prisma.breakEntry.update({
-            where: { uuid: input.breakEntryUuid },
-            data: {
-                breakEnd: new Date(),
-                duration,
-            },
+            const { at, flag } = await this.resolveTime({
+                occurredAt: input.occurredAt,
+                previousEvent: input.occurredAt && await this.lastEvent(tx, timeEntry),
             });
+            if (flag) await this.flagEntry(tx, timeEntry, flag);
 
-            logWithContext("info", "[TimeEntry] Break ended", {
+            return tx.breakEntry.update({
+                where: { uuid: breakEntry.uuid },
+                data: { breakEnd: at, duration: dayjs(at).diff(dayjs(breakEntry.breakStart), "minute") },
+            });
+        });
+
+        logWithContext("info", "[TimeEntry] Break ended", {
             breakEntryUuid: input.breakEntryUuid,
-            duration,
+            duration: updated.duration,
         });
 
         return updated;
@@ -484,8 +585,8 @@ export class TimeEntryService {
     static async handleSyncConflict(input: {
         timeEntryUuid: string;
         reason: string;
-    }) {
-        await prisma.timeEntry.update({
+    }, client: Tx = prisma) {
+        await client.timeEntry.update({
             where: { uuid: input.timeEntryUuid },
             data: {
                 syncConflict: true,
@@ -502,12 +603,12 @@ export class TimeEntryService {
         MetricsService.increment("time_entry.sync_conflict", 1);
 
         // Create approval request
-        const timeEntry = await prisma.timeEntry.findUnique({
+        const timeEntry = await client.timeEntry.findUnique({
             where: { uuid: input.timeEntryUuid },
         });
 
         if (timeEntry) {
-            await prisma.staffApprovalRequest.create({
+            await client.staffApprovalRequest.create({
                 data: {
                     tenantUuid: timeEntry.tenantUuid,
                     storeUuid: timeEntry.storeUuid,

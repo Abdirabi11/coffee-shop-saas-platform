@@ -123,6 +123,46 @@ export class OrderPricingService{
         };
     }
 
+    // What resolveItems prices an offline sale from. The sale has happened, so
+    // a product or option switched off, deleted or out of its schedule since
+    // still counts; only one that was never in this store is missing. An
+    // option group switched off since asks for nothing any more, but what was
+    // chosen from it is still priced.
+    static async offlineCatalog(tenantUuid: string, storeUuid: string, productUuids: string[]) {
+        const products = await prisma.product.findMany({
+            where: { uuid: { in: productUuids }, tenantUuid, storeUuid },
+            select: {
+                uuid: true, name: true, basePrice: true,
+                category: { select: { name: true } },
+                optionGroups: {
+                    where: { optionGroup: { tenantUuid, storeUuid } },
+                    select: {
+                        minSelections: true, maxSelections: true, isRequired: true,
+                        optionGroup: { include: { options: { select: { uuid: true, name: true, extraCost: true } } } },
+                    },
+                },
+            },
+        });
+        return {
+            categories: products.map(({ category, optionGroups, ...product }) => ({
+                name: category?.name,
+                products: [{
+                    ...product,
+                    // Same overrides as MenuService.buildMenu
+                    optionGroups: optionGroups.map(({ optionGroup: group, ...link }) => ({
+                        uuid: group.uuid,
+                        name: group.name,
+                        selectionType: group.selectionType,
+                        minSelections: group.isActive ? link.minSelections ?? group.minSelections : 0,
+                        maxSelections: link.maxSelections ?? group.maxSelections,
+                        isRequired: group.isActive && (link.isRequired ?? group.isRequired),
+                        options: group.options,
+                    })),
+                }],
+            })),
+        };
+    }
+
     // Order-level totals for items that are already priced: promotions, tax
     // and service charge, with the discount and tax distributed back onto the
     // items (which are updated in place). New orders and modified orders

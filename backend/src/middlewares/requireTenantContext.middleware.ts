@@ -1,4 +1,5 @@
 import type { Request, Response, NextFunction } from "express";
+import type { TenantUser } from "@prisma/client";
 import prisma from "../config/prisma.ts"
 import { logWithContext } from "../infrastructure/observability/Logger.ts";
 
@@ -8,7 +9,7 @@ export const requireTenantContext = async (
     next: NextFunction
 ) => {
     try {
-        const user = (req as any).user;
+        const user = req.user;
         if (!user?.userUuid) {
             return res.status(401).json({ success: false, error: "UNAUTHORIZED" });
         }
@@ -28,21 +29,22 @@ export const requireTenantContext = async (
                     return res.status(404).json({ success: false, error: "TENANT_NOT_FOUND" });
                 }
 
-                (req as any).tenant = tenant;
-                (req as any).tenantUser = {
+                req.tenant = tenant;
+                req.tenantUser = {
                     uuid: "SUPER_ADMIN",
                     userUuid: user.userUuid,
                     tenantUuid: tenant.uuid,
                     role: "TENANT_ADMIN",
                     isActive: true,
                     displayName: "Super Admin",
-                };
+                } as TenantUser;
                 return next();
             }
 
             // No tenant specified — allow through for list endpoints
-            (req as any).tenant = null;
-            (req as any).tenantUser = null;
+            // null, not undefined: resolved, and there is none
+            req.tenant = null as unknown as undefined;
+            req.tenantUser = null as unknown as undefined;
             return next();
         }
 
@@ -51,6 +53,18 @@ export const requireTenantContext = async (
         // checked the same way: an active tenantUser row must exist for this
         // exact (userUuid, tenantUuid) pair, on an ACTIVE tenant.
         const headerTenantUuid = req.headers["x-tenant-uuid"] as string;
+
+        // A POS token is bound to its tenant and store, whatever else the
+        // person belongs to
+        if (user.scope === "pos") {
+            if (headerTenantUuid && headerTenantUuid !== user.tenantUuid) {
+                return res.status(404).json({ success: false, error: "TENANT_NOT_FOUND" });
+            }
+            const named = [req.query?.storeUuid, req.body?.storeUuid];
+            if (named.some((storeUuid) => storeUuid && storeUuid !== user.storeUuid)) {
+                return res.status(404).json({ success: false, error: "STORE_NOT_FOUND" });
+            }
+        }
         const claimedTenantUuid = headerTenantUuid || user.tenantUuid;
 
         if (claimedTenantUuid) {
@@ -71,8 +85,8 @@ export const requireTenantContext = async (
                 return res.status(403).json({ success: false, error: "TENANT_SUSPENDED" });
             }
 
-            (req as any).tenant = tenantUser.tenant;
-            (req as any).tenantUser = tenantUser;
+            req.tenant = tenantUser.tenant;
+            req.tenantUser = tenantUser;
             return next();
         }
 
@@ -106,8 +120,8 @@ export const requireTenantContext = async (
             return res.status(403).json({ success: false, error: "TENANT_SUSPENDED" });
         }
 
-        (req as any).tenant = tenantUser.tenant;
-        (req as any).tenantUser = tenantUser;
+        req.tenant = tenantUser.tenant;
+        req.tenantUser = tenantUser;
         next();
     } catch (error: any) {
         logWithContext("error", "[TenantContext] Failed", { error: error.message });

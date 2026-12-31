@@ -2853,6 +2853,10 @@ model UserStore {
   canCloseDrawer Boolean @default(false)
   canManageStaff Boolean @default(false)
 
+  // POS PIN lockout. Counted here so it holds when Redis is down
+  pinFailedAttempts Int       @default(0)
+  pinLockedUntil    DateTime?
+
   // Status
   isActive  Boolean   @default(true)
   startDate DateTime  @default(now())
@@ -4269,6 +4273,44 @@ model PaymentDispute {
   @@index([tenantUuid, status])
   @@index([paymentUuid])
   @@index([status, evidenceDueBy])
+}
+
+// A registered till. It proves itself with x-terminal-uuid + x-terminal-secret
+model Terminal {
+  uuid         String    @id @default(uuid())
+  tenantUuid   String
+  storeUuid    String
+  name         String
+  secretHash   String // sha256 of a 32-byte random secret, shown once
+  deviceId     String
+  registeredBy String
+  lastSeenAt   DateTime?
+  revokedAt    DateTime?
+  revokedBy    String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  sessions PosSession[]
+
+  @@index([tenantUuid, storeUuid])
+}
+
+// One cashier unlocked on one terminal; every POS token names its session
+model PosSession {
+  uuid         String    @id @default(uuid())
+  terminalUuid String
+  tenantUuid   String
+  storeUuid    String
+  userUuid     String
+  expiresAt    DateTime
+  endedAt      DateTime?
+  createdAt    DateTime  @default(now())
+
+  // Lets authenticate load the session and its terminal in one query
+  terminal Terminal @relation(fields: [terminalUuid], references: [uuid])
+
+  @@index([terminalUuid, endedAt])
+  @@index([userUuid, endedAt])
 }
 
 model CashDrawer {

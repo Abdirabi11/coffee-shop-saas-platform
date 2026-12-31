@@ -7,9 +7,11 @@ import { invalidateCache, withCache } from "../../infrastructure/cache/cache.ts"
 import { MetricsService } from "../../infrastructure/observability/MetricsService.ts";
 import { PlanLimitService } from "../billing/PlanLimit.service.ts";
 import { AccessRevocationService } from "./AccessRevocation.service.ts";
-import { StoreStatusService } from "../store/StoreStatus.service.ts";
+import { PosSessionService } from "../pos/PosSession.service.ts";
 import { AppError } from "../../utils/AppError.ts";
 import { posFlagsForRole } from "../../domain/auth/posFlags.ts";
+
+export const PIN_FORMAT = /^\d{4,6}$/;
 
 export class StaffManagementService {
   
@@ -21,7 +23,7 @@ export class StaffManagementService {
         phoneNumber: string;
         firstName: string;
         lastName: string;
-        pin: string; // 4-digit PIN
+        pin: string; // 4 to 6 digits
         password?: string;
         role: string; // TenantRole
         storeRoles: Record<string, string>; // { storeUuid: StoreRole }
@@ -32,8 +34,7 @@ export class StaffManagementService {
         createdBy: string;
     }) {
         try {
-            // Validate PIN (must be 4 digits)
-            if (!/^\d{4}$/.test(input.pin)) {
+            if (!PIN_FORMAT.test(input.pin)) {
                 throw new Error("PIN_INVALID_FORMAT");
             };
 
@@ -520,100 +521,28 @@ export class StaffManagementService {
         return user;
     }
 
-    static async authenticateWithPIN(input: {
-        pin: string;
-        storeUuid: string;
-        deviceId: string;
-    }) {
-        try {
-            // No logins at a store that isn't operating
-            await StoreStatusService.assertOperational(input.storeUuid);
-
-            // Get all staff at this store
-            const userStores = await prisma.userStore.findMany({
-                where: {
-                    storeUuid: input.storeUuid,
-                    isActive: true,
-                },
-                include: {
-                    user: true,
-                },
-            });
-
-            // Find matching PIN
-            for (const us of userStores) {
-                if (us.user.pinHash) {
-                    const isValid = await bcrypt.compare(input.pin, us.user.pinHash);
-                    // Only current members of the business: someone removed
-                    // before removal also ended store assignments can still
-                    // have an active one (tenantUserUuid isn't always set on
-                    // assignments, so look the membership up directly)
-                    const member = isValid && await prisma.tenantUser.findFirst({
-                        where: { tenantUuid: us.tenantUuid, userUuid: us.userUuid, isActive: true },
-                        select: { uuid: true },
-                    });
-                    if (isValid && member) {
-                        // Update last login
-                        await prisma.user.update({
-                            where: { uuid: us.userUuid },
-                            data: {
-                                lastDeviceId: input.deviceId,
-                                lastLoginAt: new Date(),
-                            },
-                        });
-
-                        logWithContext("info", "[StaffManagement] PIN authentication successful", {
-                            userUuid: us.userUuid,
-                            storeUuid: input.storeUuid,
-                        });
-
-                        MetricsService.increment("staff.auth.pin.success", 1);
-
-                        return {
-                            user: us.user,
-                            role: us.role,
-                            storeAccess: us,
-                        };
-                    }
-                }
-            }
-
-            logWithContext("warn", "[StaffManagement] PIN authentication failed", {
-                storeUuid: input.storeUuid,
-                deviceId: input.deviceId,
-            });
-
-            MetricsService.increment("staff.auth.pin.failed", 1);
-
-            throw new Error("INVALID_PIN");
-
-        } catch (error: any) {
-            if (error.message === "INVALID_PIN" || error.message === "STORE_INACTIVE") {
-                throw error;
-            }
-
-            logWithContext("error", "[StaffManagement] PIN authentication error", {
-                error: error.message,
-            });
-            throw error;
-        }
-    }
-
     static async resetPIN(input: {
         userUuid: string;
         newPin: string;
         resetBy: string; // Manager UUID
     }) {
-        if (!/^\d{4}$/.test(input.newPin)) {
+        if (!PIN_FORMAT.test(input.newPin)) {
             throw new Error("PIN_INVALID_FORMAT");
         }
 
         const pinHash = await bcrypt.hash(input.newPin, 10);
 
-        await prisma.user.update({
-            where: { uuid: input.userUuid },
-            data: { pinHash },
+        const ended = await prisma.$transaction(async (tx) => {
+            // First, and also what an unlock locks: one in progress with the
+            // old PIN finishes before this and is ended below
+            await tx.userStore.updateMany({
+                where: { userUuid: input.userUuid },
+                data: { pinFailedAttempts: 0, pinLockedUntil: null },
+            });
+            await tx.user.update({ where: { uuid: input.userUuid }, data: { pinHash } });
+            return PosSessionService.endOpen(tx, { userUuid: input.userUuid });
         });
+        await PosSessionService.announceEnded(ended);
 
         logWithContext("info", "[StaffManagement] PIN reset", {
             userUuid: input.userUuid,

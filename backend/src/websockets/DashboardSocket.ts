@@ -5,15 +5,19 @@ import { EventBus } from "../events/eventBus.ts";
 import { KitchenTicketService } from "../services/realtime/KitchenTicket.service.ts";
 import { StoreStatusService } from "../services/store/StoreStatus.service.ts";
 import prisma from "../config/prisma.ts";
-import { verifyAccessToken } from "../utils/jwt.ts";
+import { verifyAccess } from "../middlewares/auth.middleware.ts";
+import { AppError } from "../utils/AppError.ts";
 import { env } from "../config/env.ts";
-import type { AccessTokenPayload } from "../types/auth.types.ts";
 
 // Who the socket is, from the database at handshake (not token claims)
 export interface SocketIdentity {
   userUuid: string;
   isSuperAdmin: boolean;
+  // Unlocked by PIN on a till: their own room and this store's, nothing else
+  pos?: { storeUuid: string; sessionUuid: string };
 }
+
+type SocketUser = Awaited<ReturnType<typeof verifyAccess>>;
 
 // DENIED is final until access changes; ERROR is worth retrying
 type SubscribeResult = { ok: true } | { ok: false; code: "DENIED" | "ERROR" };
@@ -35,6 +39,7 @@ export async function canJoinDashboardRoom(identity: SocketIdentity, room: unkno
 
   // A user's own room (their order updates): only that user, super admins included
   if (scope === "user") return uuid === identity.userUuid;
+  if (identity.pos && (scope !== "store" || uuid !== identity.pos.storeUuid)) return false;
   if (identity.isSuperAdmin) return scope === "tenant" || scope === "store";
 
   // A suspended tenant, or a store that isn't operating, streams nothing to
@@ -53,6 +58,7 @@ export async function canJoinDashboardRoom(identity: SocketIdentity, room: unkno
       where: { userUuid: identity.userUuid, storeUuid: uuid, tenantUuid: store.tenantUuid, isActive: true },
       select: { uuid: true },
     });
+    if (identity.pos) return !!assignment;
     return !!assignment || isTenantLevelMember(identity.userUuid, store.tenantUuid);
   }
 
@@ -96,27 +102,19 @@ export class DashboardSocket {
           return next(new Error("Authentication required"));
         }
 
-        const payload = verifyAccessToken(token);
-
-        // Same revocation checks as the HTTP `authenticate` middleware
-        const user = await prisma.user.findUnique({
-          where: { uuid: payload.userUuid },
-          select: { tokenVersion: true, isBanned: true, globalRole: true },
-        });
-
-        if (!user || user.isBanned || payload.tokenVersion !== user.tokenVersion) {
-          return next(new Error("Invalid token"));
-        }
-
-        socket.data.user = payload;
-        // Super admin from the database, like the HTTP routes (a token's
-        // role claim outlives a demotion)
+        // The same check as the HTTP `authenticate` middleware
+        const user = await verifyAccess(token);
+        socket.data.user = user;
         socket.data.identity = {
-          userUuid: payload.userUuid,
+          userUuid: user.userUuid,
           isSuperAdmin: user.globalRole === "SUPER_ADMIN",
+          ...(user.scope === "pos" && { pos: { storeUuid: user.storeUuid!, sessionUuid: user.posSessionUuid! } }),
         } satisfies SocketIdentity;
         next();
       } catch (error) {
+        if (!(error instanceof AppError)) {
+          logWithContext("error", "[DashboardSocket] Handshake failed", { error: (error as Error).message });
+        }
         next(new Error("Invalid token"));
       }
     });
@@ -124,7 +122,7 @@ export class DashboardSocket {
 
   private setupConnectionHandlers() {
     this.io.on("connection", async (socket) => {
-      const user = socket.data.user as AccessTokenPayload;
+      const user = socket.data.user as SocketUser;
       const identity = socket.data.identity as SocketIdentity;
 
       logWithContext("info", "[DashboardSocket] Client connected", {
@@ -197,6 +195,17 @@ export class DashboardSocket {
   }
 
 
+  private async disconnectWhere(matches: (identity: SocketIdentity) => boolean): Promise<number> {
+    let dropped = 0;
+    for (const socket of await this.io.fetchSockets()) {
+      const identity = socket.data.identity as SocketIdentity | undefined;
+      if (!identity || !matches(identity)) continue;
+      socket.disconnect(true);
+      dropped++;
+    }
+    return dropped;
+  }
+
   private setupEventListeners() {
     // Order events
     //
@@ -238,15 +247,15 @@ export class DashboardSocket {
     // tokens were invalidated in the same change, so reconnecting fails.
     EventBus.on("USER_ACCESS_REVOKED", async ({ userUuid }) => {
       if (!userUuid) return;
-      const sockets = await this.io.fetchSockets();
-      let dropped = 0;
-      for (const socket of sockets) {
-        if ((socket.data.identity as SocketIdentity | undefined)?.userUuid === userUuid) {
-          socket.disconnect(true);
-          dropped++;
-        }
-      }
+      const dropped = await this.disconnectWhere((identity) => identity.userUuid === userUuid);
       logWithContext("info", "[DashboardSocket] Disconnected revoked user", { userUuid, sockets: dropped });
+    });
+
+    // A till was locked, unlocked by someone else or revoked, or its
+    // cashier's PIN was reset. Their other sockets stay.
+    EventBus.on("POS_SESSIONS_ENDED", async ({ sessionUuids }) => {
+      const ended = new Set<string>(sessionUuids);
+      await this.disconnectWhere((identity) => !!identity.pos && ended.has(identity.pos.sessionUuid));
     });
 
     // Every status change (payment confirmed, cashier payment, staff moving

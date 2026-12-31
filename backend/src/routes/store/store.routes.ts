@@ -27,8 +27,8 @@ router.get("/:storeUuid", authorizeStore("OWNER", "ADMIN", "MANAGER"),  StoreCon
 router.patch("/:storeUuid", authorizeStore("OWNER", "ADMIN"), OnboardingController.updateStore);
 // Tax and service charge rates, for new orders
 router.patch("/:storeUuid/pricing", authorizeStore("OWNER", "ADMIN"), validateZod(storePricingSchema), StoreController.updatePricing);
-// Close for business and open again. Full login only: these take an access
-// token, and a PIN login (/api/staff/auth/pin) doesn't issue one.
+// Close for business and open again. Full login only: a
+// POS token (PIN unlock) is refused outside the till's own paths.
 router.post("/:storeUuid/deactivate", authorizeStore("OWNER", "ADMIN"), validateZod(deactivateStoreSchema), StoreController.deactivate);
 router.post("/:storeUuid/reactivate", authorizeStore("OWNER", "ADMIN"), StoreController.reactivate);
 router.get("/:storeUuid/hours/status/public", StoreController.getOpenStatus);
