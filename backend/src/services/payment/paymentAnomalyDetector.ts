@@ -1,3 +1,4 @@
+import type { AnomalySeverity, AnomalyType } from "@prisma/client";
 import prisma from "../../config/prisma.ts"
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
 
@@ -11,8 +12,8 @@ export class PaymentAnomalyDetector{
         if (!payment) return;
     
         const anomalies: Array<{
-            type: string;
-            severity: string;
+            type: AnomalyType;
+            severity: AnomalySeverity;
             description: string;
             evidence: any;
         }> = [];

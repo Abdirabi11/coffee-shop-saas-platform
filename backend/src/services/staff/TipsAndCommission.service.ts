@@ -423,10 +423,10 @@ export class TipsAndCommissionService {
             orderBy: { createdAt: "desc" },
         });
 
-        const totalTips = distributions.reduce((sum, d) => sum + d.tipAmount, 0);
+        const totalTips = distributions.reduce((sum, d) => sum + (d.tipAmount ?? 0), 0);
         const paidTips = distributions
             .filter((d) => d.payoutStatus === "PAID")
-            .reduce((sum, d) => sum + d.tipAmount, 0);
+            .reduce((sum, d) => sum + (d.tipAmount ?? 0), 0);
         const pendingTips = totalTips - paidTips;
 
         return {

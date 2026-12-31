@@ -98,9 +98,8 @@ export class OrderCancellationService{
             return { order, refundRequired };
         });
 
-        // Requested directly rather than via ORDER_CANCELLED_AFTER_PAYMENT:
-        // that listener (handlers/order/order.handlers.ts) isn't registered,
-        // and registering it as well would request the refund twice.
+        // Requested directly; a listener on ORDER_CANCELLED_AFTER_PAYMENT as
+        // well would request the refund twice.
         if (refundRequired) {
             await this.requestCancellationRefund(order, input);
         };

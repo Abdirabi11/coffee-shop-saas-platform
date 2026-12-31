@@ -403,6 +403,11 @@ export class DashboardSocket {
     });
   }
 
+  // Disconnects every client and refuses new ones
+  close(): Promise<void> {
+    return this.io.close();
+  }
+
   broadcastDashboardRefresh(scope: "superadmin" | string) {
     this.io.to(scope).emit("dashboard:refresh", {
       timestamp: new Date(),

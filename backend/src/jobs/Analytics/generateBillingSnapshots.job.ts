@@ -13,7 +13,7 @@ export class GenerateBillingSnapshotsJob {
             addOns: {
                 where: { status: "ACTIVE" },
                 include: {
-                addOnPrice: true,
+                addOnPrice: { include: { addOn: { select: { name: true } } } },
                 },
             },
             },
@@ -48,7 +48,7 @@ export class GenerateBillingSnapshotsJob {
                 tenantUuid: sub.tenantUuid,
                 subscriptionUuid: sub.uuid,
                 planUuid: sub.planUuid,
-                planVersionUuid: sub.planPriceUuid,
+                planVersionUuid: sub.planVersionUuid,
                 billingMonth: periodStart,
                 periodStart,
                 periodEnd,
@@ -56,6 +56,7 @@ export class GenerateBillingSnapshotsJob {
                 planSlug: sub.plan.slug,
                 billingInterval: sub.interval,
                 subscriptionBase: baseAmount,
+                baseAmount,
                 addOnsTotal,
                 usageTotal: usageCharges,
                 subtotal: totalAmount,
@@ -68,12 +69,12 @@ export class GenerateBillingSnapshotsJob {
                 },
                 addOnsSnapshot: sub.addOns.map((addOn) => ({
                     addOnUuid: addOn.addOnUuid,
-                    name: addOn.addOn.name,
+                    name: addOn.addOnPrice.addOn.name,
                     quantity: addOn.quantity,
                     unitPrice: addOn.addOnPrice?.amount ?? 0,
                     total: (addOn.addOnPrice?.amount ?? 0) * addOn.quantity,
                 })),
-                usageSnapshot: usageCharges > 0 ? { charges: usageCharges } : null,
+                usageSnapshot: usageCharges > 0 ? { charges: usageCharges } : undefined,
                 },
             });
     

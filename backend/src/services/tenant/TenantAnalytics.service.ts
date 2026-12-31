@@ -253,7 +253,7 @@ export class TenantAnalyticsService {
                 return [];
             }
     
-            const [revenueByStore, ordersByStore, ratingsByStore] = await Promise.all([
+            const [revenueByStore, ordersByStore] = await Promise.all([
                 prisma.payment.groupBy({
                     by: ["storeUuid"],
                     where: {

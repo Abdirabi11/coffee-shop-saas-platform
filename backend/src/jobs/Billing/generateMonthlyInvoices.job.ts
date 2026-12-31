@@ -84,6 +84,7 @@ export async function generateMonthlyInvoices() {
                     total,
                     amountDue: total,
                     status: "OPEN",
+                    ...(await requiredInvoiceLinks()),
                     billTo: {
                     name: sub.tenant.name,
                     email: sub.tenant.email,
@@ -109,6 +110,13 @@ export async function generateMonthlyInvoices() {
     console.log(`✅ Invoices: ${created} created, ${skipped} already billed, ${failed} failed`);
     return { created, skipped, failed };
 };
+
+// Every invoice needs the billing snapshot it bills and the seller's details,
+// and neither exists yet: snapshots cover the previous month, and the platform
+// has no billing identity configured. Until both do, no invoice can be written.
+async function requiredInvoiceLinks(): Promise<Pick<Prisma.InvoiceUncheckedCreateInput, "billingSnapshotUuid" | "billFrom">> {
+    throw new Error("INVOICE_SOURCE_NOT_CONFIGURED");
+}
 
 async function generateInvoiceNumber(tenantUuid: string): Promise<string> {
     const count = await prisma.invoice.count({

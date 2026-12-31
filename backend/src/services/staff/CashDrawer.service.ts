@@ -283,7 +283,8 @@ export class CashDrawerService{
                     data: {
                         tenantUuid: drawer.tenantUuid,
                         storeUuid: drawer.storeUuid,
-                        requestedBy: drawer.userUuid,
+                        // A terminal's drawer may have no user of its own
+                        requestedBy: drawer.userUuid ?? input.closedBy,
                         approvalType: "CASH_VARIANCE",
                         requestData: {
                         drawerUuid: drawer.uuid,

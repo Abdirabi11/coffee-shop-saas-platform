@@ -1,3 +1,4 @@
+import type { OrderType } from "@prisma/client";
 import prisma from "../../config/prisma.ts"
 import { EventBus } from "../../events/eventBus.ts";
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
@@ -22,11 +23,11 @@ interface CreateOrderItemInput {
   }[];
 }
  
-interface CreateOrderInput {
+export interface CreateOrderInput {
   tenantUuid: string;
   storeUuid: string;
   tenantUserUuid: string;
-  orderType: string;
+  orderType: OrderType;
   tableNumber?: string;
   deliveryAddress?: any;
   customerNotes?: string;

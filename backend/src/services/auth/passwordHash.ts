@@ -1,4 +1,4 @@
-import bcrypt from "bcryptjs";
+import bcrypt from "bcrypt";
 import validator from "validator";
 
 // Until 2026-12-29 the input sanitizer HTML-escaped every body string, so

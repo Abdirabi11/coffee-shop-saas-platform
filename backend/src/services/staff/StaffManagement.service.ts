@@ -1,5 +1,5 @@
 import type { EmploymentStatus, StoreRole } from "@prisma/client";
-import bcrypt from "bcryptjs";
+import bcrypt from "bcrypt";
 import crypto from "crypto";
 import prisma from "../../config/prisma.ts"
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
@@ -18,7 +18,7 @@ export class StaffManagementService {
         tenantUuid: string;
         storeUuids: string[]; // Stores they can access
         email?: string;
-        phoneNumber?: string;
+        phoneNumber: string;
         firstName: string;
         lastName: string;
         pin: string; // 4-digit PIN

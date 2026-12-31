@@ -28,6 +28,15 @@ const INSTANCE = `${os.hostname()}:${process.pid}`;
 // Jobs running on this instance
 const runningHere = new Set<string>();
 
+export function runningJobs(): string[] {
+    return [...runningHere];
+}
+
+// Resolves once no job is running on this instance
+export async function whenJobsFinish(): Promise<void> {
+    while (runningHere.size > 0) await new Promise((resolve) => setTimeout(resolve, 100));
+}
+
 async function acquire(jobName: string, lockToken: string): Promise<boolean> {
     // Take the lease if it doesn't exist or has expired, in one statement
     const rows = await prisma.$queryRaw<Array<{ jobName: string }>>`

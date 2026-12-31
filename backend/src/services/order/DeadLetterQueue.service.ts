@@ -1,5 +1,6 @@
+import type { Prisma } from "@prisma/client";
 import prisma from "../../config/prisma.ts"
-import { OrderCommandService } from "./OrderCommand.service.ts";
+import { OrderCommandService, type CreateOrderInput } from "./OrderCommand.service.ts";
 
 export class DeadLetterQueue {
   static async record(
@@ -31,6 +32,14 @@ export class DeadLetterQueue {
   }
 };
 
+// The payload is the input the failed createOrder call was given
+function orderInput(payload: Prisma.JsonValue): CreateOrderInput {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new Error("DLQ_PAYLOAD_INVALID");
+  }
+  return payload as unknown as CreateOrderInput;
+}
+
 export class DLQReplayService {
   static async replay(dlqJobUuid: string, retryBy: string) {
     const job = await prisma.deadLetterJob.findUnique({
@@ -45,7 +54,7 @@ export class DLQReplayService {
       // Attempt retry
       switch (job.jobType) {
         case "CREATE_ORDER":
-          await OrderCommandService.createOrder(job.payload);
+          await OrderCommandService.createOrder(orderInput(job.payload));
           break;
 
         case "PROCESS_PAYMENT":

@@ -342,7 +342,7 @@ export class AuthController {
             const passField = dbUser?.passwordHash || dbUser?.password;
             if (!passField) return res.status(400).json({ success: false, error: "NO_PASSWORD_SET" });
         
-            const bcrypt = await import("bcryptjs");
+            const bcrypt = await import("bcrypt");
             if (!(await verifyPassword(currentPassword, passField)).valid) return res.status(401).json({ success: false, error: "INVALID_CURRENT_PASSWORD" });
     
             await prisma.user.update({

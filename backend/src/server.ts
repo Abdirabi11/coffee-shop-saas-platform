@@ -47,6 +47,8 @@ import webhookAdminRoutes from "./routes/webhooks/webhookAdmin.routes.ts";
 import { DashboardSocket } from "./websockets/DashboardSocket.ts";
 import { registerEventHandlers } from "./events/registerEvents.ts";
 import { trustProxyHops } from "./utils/clientIp.ts";
+import healthRoutes from "./routes/health/health.routes.ts";
+import { installShutdownHandlers } from "./shutdown.ts";
 
 
 
@@ -94,6 +96,10 @@ app.use(cors({
 
 app.use(compressionMiddleware);
 
+// Before the maintenance guard: during maintenance the process is still
+// healthy, and a failing probe would get it restarted
+app.use("/api/health", healthRoutes);
+
 // Stripe requires the exact, unparsed request bytes to verify its signature.
 // This must run BEFORE the global JSON body parser below — once express.json()
 // consumes the stream for this path, the raw bytes are gone for good.
@@ -113,15 +119,6 @@ app.use(sanitizeInput);
 app.use(maintenanceGuard);
  
 app.use(deviceFingerprintMiddleware);
-
-// AUTHENTICATED ROUTES
-// app.use("/api", [
-//   authenticate,
-//   requireTenantContext,
-//   ensureTenantIsolation,
-//   trackTenantUsage,
-//   protectedRoutes,
-// ]);
 
 // Event listeners: see events/registerEvents.ts for what is (and isn't) on
 registerEventHandlers();
@@ -172,6 +169,7 @@ MetricsService.initialize();
  
 const httpServer = createServer(app);
 const dashboardSocket = new DashboardSocket(httpServer);
+installShutdownHandlers(httpServer, dashboardSocket);
  
 httpServer.listen(PORT, () => {
   console.log(`☕ Coffee API running on port ${PORT}`);

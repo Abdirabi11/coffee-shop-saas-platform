@@ -24,7 +24,7 @@ process.env.LOG_LEVEL ??= "fatal";
 
 const { default: express } = await import("express");
 const { default: cookieParser } = await import("cookie-parser");
-const { default: bcryptjs } = await import("bcryptjs");
+const { default: bcrypt } = await import("bcrypt");
 const { default: jwt } = await import("jsonwebtoken");
 const { default: prisma } = await import("../src/config/prisma.ts");
 const { env } = await import("../src/config/env.ts");
@@ -53,7 +53,7 @@ function check(label: string, actual: unknown, expected: unknown) {
 
 const DAY = 24 * 60 * 60 * 1000;
 const PASSWORD = "Brew-Strong-42";
-const passwordHash = await bcryptjs.hash(PASSWORD, 4);
+const passwordHash = await bcrypt.hash(PASSWORD, 4);
 const runId = `${Date.now()}-${crypto.randomBytes(2).toString("hex")}`;
 const sha256 = (value: string) => crypto.createHash("sha256").update(value).digest("hex");
 const randomIp = () => `10.${crypto.randomInt(256)}.${crypto.randomInt(256)}.${crypto.randomInt(1, 255)}`;

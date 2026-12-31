@@ -1,4 +1,4 @@
-import cron from "node-cron";
+import cron, { type ScheduledTask } from "node-cron";
 import { trackJobExecution } from "../lib/jobMonitor.ts";
 import { withJobLock } from "./jobLock.ts";
 import { EmailOutboxProcessorJob } from "./emailOutboxProcessor.job.ts";
@@ -225,19 +225,27 @@ export function runScheduledJob(job: ScheduledJob) {
   return withJobLock(job.jobName, () => trackJobExecution(job.jobName, job.fn));
 }
 
+const startedTasks: ScheduledTask[] = [];
+
 // Every instance with RUN_JOBS on starts every job
 export function startScheduler() {
   console.log("🕒 Starting scheduler...");
 
   for (const job of jobs.values()) {
-    cron.schedule(job.cronExpr, async () => {
+    const task = cron.schedule(job.cronExpr, async () => {
       try {
         await runScheduledJob(job);
       } catch (error: any) {
         console.error(`[CRON] ${job.jobName} failed:`, error.message);
       }
     });
+    startedTasks.push(task);
   }
 
   console.log(`✅ Scheduler started — ${jobs.size} jobs registered`);
+}
+
+// No further ticks; a job already running carries on
+export function stopScheduler() {
+  for (const task of startedTasks.splice(0)) void task.stop();
 }

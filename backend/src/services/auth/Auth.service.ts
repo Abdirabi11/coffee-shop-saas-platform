@@ -300,7 +300,7 @@ export class AuthService {
     password: string;
     req: any;
   }) {
-    const bcrypt = await import("bcryptjs");
+    const bcrypt = await import("bcrypt");
  
     const user = await prisma.user.findFirst({
       where: {

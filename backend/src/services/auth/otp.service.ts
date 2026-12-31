@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import bcrypt from "bcryptjs";
+import bcrypt from "bcrypt";
 
 export const hashOtp = async (otp: string) => {
   return bcrypt.hash(otp, 10);

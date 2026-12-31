@@ -4,7 +4,6 @@ import { authenticate, require2FA, storeOf } from "../../middlewares/auth.middle
 import { requireTenantContext } from "../../middlewares/requireTenantContext.middleware.ts";
 import { idempotencyMiddleware } from "../../middlewares/idempotency.middleware.ts";
 import { maintenanceGuard } from "../../middlewares/maintainence.ts";
-import { verifyPaymentWebhook } from "../../middlewares/peymetWebhook.middleware.ts";
 import { rateLimit } from "../../middlewares/rateLimit.middleware.ts";
 import { webhookSignatureGuard } from "../../middlewares/verifyWebhookSignature.middleware.ts";
 import { webhookRateLimit } from "../../middlewares/webhookRateLimit.middleware.ts";

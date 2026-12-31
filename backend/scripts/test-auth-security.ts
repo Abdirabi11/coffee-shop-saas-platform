@@ -25,7 +25,7 @@ process.env.LOG_LEVEL ??= "fatal";
 
 const { default: express } = await import("express");
 const { default: cookieParser } = await import("cookie-parser");
-const { default: bcryptjs } = await import("bcryptjs");
+const { default: bcrypt } = await import("bcrypt");
 const { authenticator } = await import("@otplib/preset-default");
 const { default: prisma } = await import("../src/config/prisma.ts");
 const { SMSService } = await import("../src/services/notification/Sms.service.ts");
@@ -241,7 +241,7 @@ async function main() {
         check("  ...and only those", await prisma.session.count({ where: { userUuid: d.uuid, status: "ACTIVE" } }), 1);
 
         console.log("\nPassword change");
-        const p = await user("Paasaway", { passwordHash: await bcryptjs.hash("Old-Brew-42", 4) });
+        const p = await user("Paasaway", { passwordHash: await bcrypt.hash("Old-Brew-42", 4) });
         const loginP = await login(p);
         const change = (body: object, token = loginP.accessToken) => post("/auth/password/change", body, { token });
         check("no token", (await post("/auth/password/change", { currentPassword: "Old-Brew-42", newPassword: "New-Brew-43" })).status, 401);
@@ -252,7 +252,7 @@ async function main() {
         check("  ...old access token", (await get("/auth/me", { token: loginP.accessToken })).status, 401);
         check("  ...new access token", (await get("/auth/me", { token: changed.body?.accessToken })).status, 200);
         const passwordHash = (await prisma.user.findUniqueOrThrow({ where: { uuid: p.uuid } })).passwordHash!;
-        check("  ...new password stored", await bcryptjs.compare("New-Brew-43", passwordHash), true);
+        check("  ...new password stored", await bcrypt.compare("New-Brew-43", passwordHash), true);
 
         console.log("\nSecond factor");
         const f = await user("Faadumo");
