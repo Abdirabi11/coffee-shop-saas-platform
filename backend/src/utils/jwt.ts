@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import jwt from "jsonwebtoken";
 import { env } from "../config/env.ts";
-import type { AccessTokenPayload, ClientType, RefreshTokenPayload } from "../types/auth.types.ts";
+import type { AccessTokenPayload, ClientType, PosTokenPayload, RefreshTokenPayload } from "../types/auth.types.ts";
 
 
 const { ACCESS_TOKEN_SECRET, REFRESH_TOKEN_SECRET } = env;
@@ -21,6 +21,11 @@ export const signAccessToken = (payload: AccessTokenPayload) => {
     });
 };
 
+// Expires with its PosSession
+export const signPosToken = (payload: PosTokenPayload, expiresAt: Date) => {
+    return jwt.sign({ ...payload, exp: Math.floor(expiresAt.getTime() / 1000) }, ACCESS_TOKEN_SECRET);
+};
+
 // What the database stores instead of the token
 export const hashRefreshToken = (token: string) => crypto.createHash("sha256").update(token).digest("hex");
 
@@ -32,8 +37,10 @@ export const signRefreshToken = (payload: Pick<RefreshTokenPayload, "userUuid" |
     return { token, tokenHash: hashRefreshToken(token), expiresAt: new Date(exp * 1000) };
 };
   
-export const verifyAccessToken = (token: string): AccessTokenPayload => {
-    return jwt.verify(token, ACCESS_TOKEN_SECRET) as AccessTokenPayload;
+// Signature and expiry only. To let someone in, use verifyAccess
+// (auth.middleware.ts), which also checks the account and the POS session.
+export const verifyAccessToken = (token: string): AccessTokenPayload | PosTokenPayload => {
+    return jwt.verify(token, ACCESS_TOKEN_SECRET) as AccessTokenPayload | PosTokenPayload;
 };
 
 export const verifyRefreshToken = (token: string): RefreshTokenPayload => {

@@ -4,7 +4,7 @@ declare global {
   namespace Express {
     interface Request {
       // Set by middlewares/auth.middleware.ts `authenticate` — this is exactly
-      // the decoded JWT access-token payload (see AccessTokenPayload in
+      // the decoded JWT access-token payload (AccessTokenPayload or PosTokenPayload in
       // types/auth.types.ts). It does NOT carry `uuid`/`email` (only
       // `userUuid`) and does NOT carry `tenantUserUuid` — that lives on
       // `req.tenantUser.uuid` instead, set separately below.
@@ -15,6 +15,19 @@ declare global {
         tenantUuid?: string;
         storeUuid?: string;
         tokenVersion: number;
+        // Only on a POS token (PIN unlock). The token's store is then the
+        // only one that counts, and globalRole is left out on purpose.
+        scope?: "pos";
+        terminalUuid?: string;
+        posSessionUuid?: string;
+      };
+
+      // Set by middlewares/terminalAuth.middleware.ts: the registered till
+      terminal?: {
+        uuid: string;
+        tenantUuid: string;
+        storeUuid: string;
+        name: string;
       };
 
       // Set by authorize / authorizeAt / authorizeOrder / checkRole: the

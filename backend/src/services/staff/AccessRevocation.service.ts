@@ -5,6 +5,7 @@ import { logWithContext } from "../../infrastructure/observability/Logger.ts";
 import { MetricsService } from "../../infrastructure/observability/MetricsService.ts";
 import { CashDrawerService } from "./CashDrawer.service.ts";
 import { TimeEntryService } from "./TimeEntry.service.ts";
+import { PosSessionService } from "../pos/PosSession.service.ts";
 
 // The one way staff lose access to a tenant, whether a tenant admin removes
 // them (TenantStaff removeStaff) or they are terminated (StaffManagement
@@ -19,8 +20,8 @@ import { TimeEntryService } from "./TimeEntry.service.ts";
 //     shifts in the tenant cancelled
 //   - signed out: tokenVersion is per user, so the bump ends every access
 //     and refresh token they hold, in every tenant; refresh tokens and
-//     sessions are revoked too. They sign in again wherever they still
-//     belong.
+//     sessions are revoked too, and tills they have unlocked are locked.
+//     They sign in again wherever they still belong.
 // After it commits, their open sockets are disconnected (USER_ACCESS_REVOKED,
 // DashboardSocket); a reconnect with an old token fails the handshake.
 //
@@ -101,6 +102,8 @@ export class AccessRevocationService {
                 data: { tokenVersion: { increment: 1 } },
             });
 
+            const posSessions = await PosSessionService.endOpen(tx, { userUuid: input.userUuid });
+
             const refreshTokens = await tx.refreshToken.updateMany({
                 where: { userUuid: input.userUuid, status: "ACTIVE" },
                 data: {
@@ -131,6 +134,7 @@ export class AccessRevocationService {
                 shiftsCancelled: shifts.count,
                 refreshTokensRevoked: refreshTokens.count,
                 sessionsRevoked: sessions.count,
+                posSessionsEnded: posSessions.length,
             };
         });
 

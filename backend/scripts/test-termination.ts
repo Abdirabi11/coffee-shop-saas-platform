@@ -13,7 +13,7 @@
 //      the global User row are untouched.
 //   3. removeStaff over HTTP (DELETE /api/tenant/staff/:uuid) does the same.
 //   4. Someone removed before this fix (membership inactive, store
-//      assignment still active) can't authorise a void or log in by PIN.
+//      assignment still active) can't authorise a void or unlock a till.
 //   5. A future termination date is refused.
 //
 //   npx tsx scripts/test-termination.ts
@@ -41,6 +41,7 @@ const { default: tenantRoutes } = await import("../src/routes/tenant/tenant.rout
 const { DashboardSocket } = await import("../src/websockets/DashboardSocket.ts");
 const { SubscriptionService } = await import("../src/services/billing/Subscription.service.ts");
 const { StaffManagementService } = await import("../src/services/staff/StaffManagement.service.ts");
+const { PosSessionService } = await import("../src/services/pos/PosSession.service.ts");
 const { CashierPaymentService } = await import("../src/services/payment/cashier/payment.cashier.service.ts");
 
 let failures = 0;
@@ -56,7 +57,7 @@ const runId = `${Date.now()}-${crypto.randomBytes(2).toString("hex")}`;
 const phone = () => `+1666${crypto.randomInt(10_000_000, 99_999_999)}`;
 let seq = 0;
 
-// Each person their own PIN: PIN login matches whoever at the store has it
+// The PIN each person was created with
 const PINS = new Map<string, string>();
 async function person(name: string) {
     const pin = String(1000 + PINS.size * 7 + 13).padStart(4, "0");
@@ -265,8 +266,12 @@ try {
         voidReason: "Customer changed their mind at the counter", managerPin: PINS.get(legacy.uuid)!, managerUuid: legacy.uuid,
     })), "INSUFFICIENT_ROLE_FOR_VOID");
     check("  ...payment untouched", (await prisma.payment.findUniqueOrThrow({ where: { uuid: work.payment.uuid } })).status, "COMPLETED");
-    check("PIN login at the store", await settle(StaffManagementService.authenticateWithPIN({ pin: PINS.get(legacy.uuid)!, storeUuid: a1.uuid, deviceId: "test" })), "INVALID_PIN");
-    check("  ...a current member's PIN still works", await settle(StaffManagementService.authenticateWithPIN({ pin: PINS.get(owner.uuid)!, storeUuid: a1.uuid, deviceId: "test" })), "ok");
+    const terminal = await prisma.terminal.create({
+        data: { tenantUuid: tA.uuid, storeUuid: a1.uuid, name: "Till", secretHash: "unused", deviceId: "test", registeredBy: owner.uuid },
+    });
+    const unlock = (userUuid: string) => PosSessionService.unlock({ terminal, userUuid, pin: PINS.get(userUuid)! }).then(() => "ok", (e) => e.code);
+    check("PIN unlock at the store", await unlock(legacy.uuid), "INVALID_PIN");
+    check("  ...a current member's PIN still works", await unlock(owner.uuid), "ok");
 
     console.log("\n5. Future termination date");
     check("terminate with a date next week", await settle(StaffManagementService.terminateStaff({

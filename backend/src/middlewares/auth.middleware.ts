@@ -3,6 +3,7 @@ import jwt from "jsonwebtoken";
 import prisma from "../config/prisma.ts"
 import { AppError } from "../utils/AppError.ts";
 import { verifyAccessToken } from "../utils/jwt.ts";
+import type { AccessTokenPayload, PosTokenPayload } from "../types/auth.types.ts";
 import { requireTenantContext } from "./requireTenantContext.middleware.ts";
 
 export interface AuthRequest extends Request {
@@ -16,16 +17,40 @@ export interface AuthRequest extends Request {
     };
 };
 
-// Every way to fail has its own 401 code: clients refresh only on
-// ACCESS_TOKEN_EXPIRED. A database error is not one of them. It goes to the
-// error handler as a 500, so an outage doesn't sign anyone out.
+// Where a POS token works (docs/plan/ARCHITECTURE.md §4.3)
+const POS_PATHS = [
+    "/api/pos", "/api/order", "/api/cashier", "/api/staff",
+    "/api/menu", "/api/kitchen", "/api/financial/receipts/order",
+];
+
+// Whole segments, so /api/orders doesn't pass as /api/order
+function isPosPath(originalUrl: string) {
+    const path = originalUrl.split("?", 1)[0];
+    return POS_PATHS.some((allowed) => path === allowed || path.startsWith(`${allowed}/`));
+}
+
 export const authenticate = async (req: Request, _res: Response, next: NextFunction) => {
     const authHeader = req.headers.authorization;
     if (!authHeader?.startsWith("Bearer ")) {
         throw new AppError(401, "AUTH_REQUIRED", "Authentication required");
     }
 
-    const payload = readAccessToken(authHeader.slice("Bearer ".length));
+    const user = await verifyAccess(authHeader.slice("Bearer ".length));
+    if (user.scope === "pos" && !isPosPath(req.originalUrl)) {
+        throw new AppError(403, "POS_SCOPE_FORBIDDEN", "A PIN sign-in can't be used here");
+    }
+    req.user = user;
+    next();
+};
+
+// Who a token belongs to, checked against the database. The one check for
+// HTTP (authenticate) and Socket.IO (DashboardSocket).
+//
+// Every way to fail has its own 401 code: clients refresh only on
+// ACCESS_TOKEN_EXPIRED. A database error is not one of them. It goes to the
+// error handler as a 500, so an outage doesn't sign anyone out.
+export async function verifyAccess(token: string): Promise<NonNullable<Request["user"]>> {
+    const payload = readAccessToken(token);
 
     const user = await prisma.user.findUnique({
         where: { uuid: payload.userUuid },
@@ -34,22 +59,54 @@ export const authenticate = async (req: Request, _res: Response, next: NextFunct
     if (!user || user.isBanned) {
         throw new AppError(401, "ACCOUNT_BLOCKED", "Account blocked");
     }
+
+    if ("scope" in payload) {
+        if (payload.tokenVersion !== user.tokenVersion || !(await isPosSessionOpen(payload))) throw posSessionEnded();
+        // No globalRole: without it no SUPER_ADMIN shortcut, here or in a
+        // controller, can apply to someone who only typed a PIN
+        return { ...payload, role: "STAFF" };
+    }
+
     if (payload.tokenVersion !== user.tokenVersion) {
         throw new AppError(401, "TOKEN_REVOKED", "Token revoked");
     }
-
     // globalRole from the DB, not the token: it decides SUPER_ADMIN
     // access, and a demotion must apply without waiting for re-login
-    req.user = { ...payload, globalRole: user.globalRole };
-    next();
-};
+    return { ...payload, globalRole: user.globalRole };
+}
 
-function readAccessToken(token: string) {
+const posSessionEnded = () => new AppError(401, "POS_SESSION_ENDED", "This till session has ended. Unlock it again.");
+
+async function isPosSessionOpen(payload: PosTokenPayload) {
+    const session = await prisma.posSession.findUnique({
+        where: { uuid: payload.posSessionUuid },
+        include: { terminal: { select: { revokedAt: true } } },
+    });
+    return !!session
+        && !session.endedAt
+        && session.expiresAt > new Date()
+        && !session.terminal.revokedAt
+        && session.userUuid === payload.userUuid
+        && session.tenantUuid === payload.tenantUuid
+        && session.storeUuid === payload.storeUuid
+        && session.terminalUuid === payload.terminalUuid;
+}
+
+const isPosPayload = (payload: unknown): payload is PosTokenPayload =>
+    typeof payload === "object" && payload !== null && "scope" in payload && payload.scope === "pos";
+
+function readAccessToken(token: string): AccessTokenPayload | PosTokenPayload {
     try {
         const payload = verifyAccessToken(token);
-        if (payload.userUuid) return payload;
+        const complete = "scope" in payload
+            ? isPosPayload(payload) && payload.posSessionUuid && payload.tenantUuid && payload.storeUuid && payload.terminalUuid
+            : true;
+        if (payload.userUuid && complete) return payload;
     } catch (error) {
         if (error instanceof jwt.TokenExpiredError) {
+            // The signature was checked before the expiry. A POS token has
+            // nothing to refresh with, so its client must not try.
+            if (isPosPayload(jwt.decode(token))) throw posSessionEnded();
             throw new AppError(401, "ACCESS_TOKEN_EXPIRED", "Access token expired");
         }
     }
@@ -84,6 +141,10 @@ function readAccessToken(token: string) {
 // authorizeAt / authorizeOrder / checkRole are store scope with the store
 // taken from the resource being acted on. In store scope the store must
 // belong to the current tenant and the user must be actively assigned to it.
+//
+// A POS token (PIN unlock) carries the store role at its own store and nothing
+// else: no OWNER, TENANT_ADMIN or SUPER_ADMIN, no tenant scope, and any other
+// store answers 404.
 
 type RoleList = Array<string | string[]>;
 export type StoreResolver = (req: Request) => Promise<string | null | undefined> | string | null | undefined;
@@ -166,7 +227,7 @@ export const storeOf = {
     record: (
         model:
             | "cashDrawer" | "dailyReconciliation" | "product" | "category" | "optionGroup"
-            | "shift" | "timeEntry" | "staffApprovalRequest" | "tipPool" | "refund",
+            | "shift" | "timeEntry" | "staffApprovalRequest" | "tipPool" | "refund" | "terminal",
         param: string
     ): StoreResolver => async (req) => {
         const uuid = stringParam(req.params?.[param]);
@@ -208,12 +269,18 @@ function runMiddleware(
     });
 }
 
+// True when a POS token is used on a store other than its own
+export const isOutsidePosStore = (req: Request, storeUuid: string) =>
+    req.user?.scope === "pos" && req.user.storeUuid !== storeUuid;
+
 // Tenant-level roles, plus store-level roles when storeUuid is given.
 // Requires req.tenant / req.tenantUser (requireTenantContext). `staff` means
 // more than plain membership: a tenant-level staff role or an assignment at
 // the store (StoreRole STAFF shares its name with TenantRole STAFF, which
 // customers also have, so the role names alone can't tell).
 export async function resolveRoles(req: Request, storeUuid?: string): Promise<{ roles: Set<string>; staff: boolean }> {
+    if (req.user!.scope === "pos") return resolvePosRoles(req, storeUuid);
+
     const roles = new Set<string>(["CUSTOMER"]);
     let assigned = false;
     if (req.tenantUser?.role) roles.add(req.tenantUser.role);
@@ -236,6 +303,24 @@ export async function resolveRoles(req: Request, storeUuid?: string): Promise<{ 
         }
     }
     return { roles, staff: assigned || [...roles].some((r) => TENANT_STAFF_ROLES.has(r)) };
+}
+
+// The role at the token's store. CUSTOMER comes with it, as for any member:
+// some order routes list it, and supervisors reach them through it.
+async function resolvePosRoles(req: Request, storeUuid?: string): Promise<{ roles: Set<string>; staff: boolean }> {
+    const none = { roles: new Set<string>(), staff: false };
+    if (!storeUuid || !req.tenant || isOutsidePosStore(req, storeUuid)) return none;
+
+    const assignment = await prisma.userStore.findFirst({
+        where: { userUuid: req.user!.userUuid, storeUuid, tenantUuid: req.tenant.uuid, isActive: true },
+        select: { role: true },
+    });
+    if (!assignment) return none;
+    req.storeRole = assignment.role;
+    return {
+        roles: new Set(["CUSTOMER", assignment.role, ...(STORE_ROLE_ALIASES[assignment.role] ?? [])]),
+        staff: true,
+    };
 }
 
 type AccessOutcome = { ok: true } | { ok: false; status: number; body: Record<string, string> };
@@ -273,8 +358,9 @@ async function checkAccess(
             where: { uuid: storeUuid, tenantUuid: req.tenant.uuid },
             select: { uuid: true, name: true },
         });
-        // Same answer for "other tenant's store" and "no such store"
-        if (!verified) return { ok: false, status: 404, body: { error: "STORE_NOT_FOUND", message: "Store not found" } };
+        // Same answer for "other tenant's store", "no such store" and a store
+        // that isn't the POS token's
+        if (!verified || isOutsidePosStore(req, storeUuid)) return { ok: false, status: 404, body: { error: "STORE_NOT_FOUND", message: "Store not found" } };
         req.store = verified;
     }
 
@@ -342,7 +428,7 @@ export const authorizeOrder = (...allowedRoles: RoleList) => {
                 where: { uuid: stringParam(req.params?.orderUuid) ?? "", tenantUuid: req.tenant.uuid },
                 select: { storeUuid: true, tenantUserUuid: true },
             });
-            if (!order) return res.status(404).json({ error: "ORDER_NOT_FOUND", message: "Order not found" });
+            if (!order || isOutsidePosStore(req, order.storeUuid)) return res.status(404).json({ error: "ORDER_NOT_FOUND", message: "Order not found" });
 
             const { roles, staff } = await resolveRoles(req, order.storeUuid);
             req.access = { roles: [...roles], staff };

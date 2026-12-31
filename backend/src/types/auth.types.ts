@@ -16,6 +16,18 @@ export interface AccessTokenPayload {
   tokenVersion: number; 
 };
 
+// A cashier unlocked on a terminal by PIN. No refresh token: it lives as long
+// as its PosSession. Only the store role at storeUuid applies.
+export interface PosTokenPayload {
+  userUuid: string;
+  tenantUuid: string;
+  storeUuid: string;
+  terminalUuid: string;
+  posSessionUuid: string;
+  scope: "pos";
+  tokenVersion: number;
+};
+
 export interface RefreshTokenPayload {
   userUuid: string;
   tokenVersion: number;

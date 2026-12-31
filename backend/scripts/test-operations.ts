@@ -15,7 +15,7 @@
 //      that paid them (not the one that took the sale), refused without an
 //      open drawer or enough cash in it.
 //   4. Store / tenant shutdown - an inactive store takes no orders, clock-ins,
-//      PIN logins, drawer openings or offline syncs; socket rooms refuse it.
+//      PIN unlocks, drawer openings or offline syncs; socket rooms refuse it.
 //   5. Reconciling an auto-closed drawer - needs a count from someone other
 //      than its owner, then closes with the variance.
 //
@@ -38,7 +38,8 @@ const { SubscriptionService } = await import("../src/services/billing/Subscripti
 const { TimeEntryService } = await import("../src/services/staff/TimeEntry.service.ts");
 const { PayrollExportService } = await import("../src/services/staff/PayrollExport.service.ts");
 const { CashDrawerService } = await import("../src/services/staff/CashDrawer.service.ts");
-const { StaffManagementService } = await import("../src/services/staff/StaffManagement.service.ts");
+const { TerminalService } = await import("../src/services/pos/Terminal.service.ts");
+const { terminalAuth } = await import("../src/middlewares/terminalAuth.middleware.ts");
 const { CashierPaymentService } = await import("../src/services/payment/cashier/payment.cashier.service.ts");
 const { RefundService } = await import("../src/services/payment/Refund.service.ts");
 const { OrderCommandService } = await import("../src/services/order/OrderCommand.service.ts");
@@ -271,8 +272,7 @@ async function cashRefunds(ctx: Ctx) {
 
 async function shutdown(ctx: Ctx) {
     console.log("\n4. Store shutdown");
-    const pin = String(crypto.randomInt(1000, 9999));
-    const cashier = await staff(ctx, "Shut", [ctx.store1.uuid], "CASHIER", pin);
+    const cashier = await staff(ctx, "Shut", [ctx.store1.uuid], "CASHIER");
     const customer = await staff(ctx, "ShutCustomer", []);
     const product = await prisma.product.create({
         data: {
@@ -289,7 +289,12 @@ async function shutdown(ctx: Ctx) {
         tenantUuid: ctx.tenant.uuid, storeUuid: ctx.store1.uuid, tenantUserUuid: customerMember.uuid, orderType: "TAKEAWAY", items: [{ productUuid: product.uuid, quantity: 1 }],
     })), "STORE_CLOSED");
     check("clock-in", await settle(TimeEntryService.clockIn({ userUuid: cashier.uuid, storeUuid: ctx.store1.uuid, deviceId: "t" })), "STORE_INACTIVE");
-    check("PIN login", await settle(StaffManagementService.authenticateWithPIN({ pin, storeUuid: ctx.store1.uuid, deviceId: "t" })), "STORE_INACTIVE");
+    const { terminal, terminalSecret } = await TerminalService.register({
+        tenantUuid: ctx.tenant.uuid, storeUuid: ctx.store1.uuid, name: "Till", deviceId: "t",
+        actor: { userUuid: cashier.uuid, tenantUserUuid: null, ipAddress: "127.0.0.1", userAgent: "test" },
+    });
+    const headers: Record<string, string> = { "x-terminal-uuid": terminal.uuid, "x-terminal-secret": terminalSecret };
+    check("PIN unlock", await terminalAuth({ get: (name: string) => headers[name] } as any, {} as any, () => {}).then(() => "ok", (e) => e.code), "STORE_INACTIVE");
     check("open a drawer", await settle(CashDrawerService.openDrawer({
         tenantUuid: ctx.tenant.uuid, storeUuid: ctx.store1.uuid, userUuid: cashier.uuid, startingCash: 0, terminalId: `SHUT-${runId}`, openedBy: cashier.uuid,
     })), "STORE_INACTIVE");

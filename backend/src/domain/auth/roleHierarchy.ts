@@ -16,6 +16,8 @@ import prisma from "../../config/prisma.ts";
 //   - A caller can only change people strictly below them: never themselves,
 //     never the tenant owner, never a peer (two TENANT_ADMINs, two MANAGERs).
 //     For store changes the caller must outrank the target at that store.
+//   - On a POS token (PIN unlock) the caller has no tenant rank, owner or not,
+//     and a store rank only at the token's store.
 
 const TENANT_ROLE_RANK: Record<string, number> = { STAFF: 0, REGIONAL_MANAGER: 1, TENANT_ADMIN: 2 };
 const OWNER_RANK = 3;
@@ -41,6 +43,7 @@ const forbid = (code: string) => new RoleAssignmentError(code, 403);
 // ── Ranks ───────────────────────────────────────────────────────────────────
 
 export function callerTenantRank(req: Request): number {
+    if (req.user?.scope === "pos") return 0;
     if (req.user?.globalRole === "SUPER_ADMIN") return SUPER_ADMIN_RANK;
     if (req.tenant && req.tenant.ownerUuid === req.user?.userUuid) return OWNER_RANK;
     return TENANT_ROLE_RANK[req.tenantUser?.role ?? ""] ?? 0;
@@ -60,6 +63,7 @@ async function storeRank(tenantUuid: string, userUuid: string, storeUuid: string
 }
 
 export async function callerStoreRank(req: Request, storeUuid: string): Promise<number> {
+    if (req.user?.scope === "pos" && req.user.storeUuid !== storeUuid) return 0;
     if (callerTenantRank(req) >= TENANT_ROLE_RANK.TENANT_ADMIN) return TENANT_ADMIN_STORE_RANK;
     return storeRank(req.tenant!.uuid, req.user!.userUuid, storeUuid);
 }

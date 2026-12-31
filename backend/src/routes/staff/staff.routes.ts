@@ -19,7 +19,6 @@ import { TipsAndCommissionController } from "../../controllers/staff/TipsAndComm
 import { PayrollExportController } from "../../controllers/staff/PayrollExport.controller.ts";
 import { LaborCostTrackingController } from "../../controllers/staff/LaborCostTracking.controller.ts";
 import { BreakEnforcementController } from "../../controllers/staff/BreakEnforcement.controller.ts";
-import { rateLimitByIP } from "../../middlewares/menu/Ratelimitbyip.middleware.ts";
 import { validateZod } from "../../middlewares/validateZod.ts";
 import { updateStaffSchema } from "../../validators/staff.validator.ts";
 
@@ -27,12 +26,6 @@ const router = express.Router();
  
 // All staff routes require auth
 router.use(authenticate);
- 
-router.post(
-  "/auth/pin",
-  rateLimitByIP({ points: 10, duration: 60 }),
-  StaffManagementController.authenticatePin
-);
  
 router.use(requireTenantContext);
  

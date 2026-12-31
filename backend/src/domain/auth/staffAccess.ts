@@ -15,6 +15,9 @@ const TENANT_ADMIN_RANK = 2;
 //     the named store, or else the stores the target is assigned to (plus
 //     `extraStores`). None allowed -> 403.
 //
+// On a POS token nobody counts as a tenant admin, and only the token's store
+// is ever returned, the user's own records included.
+//
 // stores undefined means "every store in the tenant". `sensitive` is true for
 // the user themselves and tenant admins: pay, tips and commission amounts
 // are only for them.
@@ -25,7 +28,9 @@ export async function staffRecordScope(
 ): Promise<{ stores?: string[]; sensitive: boolean }> {
     await findTenantMember(req, { userUuid: targetUserUuid });
 
-    const named = typeof options.storeUuid === "string" && options.storeUuid ? options.storeUuid : undefined;
+    const posStore = req.user!.scope === "pos" ? req.user!.storeUuid : undefined;
+    const named = typeof options.storeUuid === "string" && options.storeUuid ? options.storeUuid : posStore;
+    if (posStore && named !== posStore) throw new RoleAssignmentError("STORE_NOT_FOUND", 404);
     if (named) await assertStoreInTenant(req, named);
 
     const isSelf = targetUserUuid === req.user!.userUuid;

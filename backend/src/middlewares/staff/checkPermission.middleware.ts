@@ -4,6 +4,7 @@ import { logWithContext } from "../../infrastructure/observability/Logger.ts";
 import {
     ensureTenantContext,
     findStoreInTenant,
+    isOutsidePosStore,
     resolveRoles,
     storeFromRequest,
     type StoreResolver,
@@ -53,7 +54,7 @@ function permissionMiddleware(permissionSlugs: string[], storeFrom?: StoreResolv
             }
 
             const store = await findStoreInTenant(req, storeUuid);
-            if (!store) {
+            if (!store || isOutsidePosStore(req, storeUuid)) {
                 return res.status(404).json({ error: "STORE_NOT_FOUND", message: "Store not found" });
             }
             req.store = store;
@@ -63,6 +64,11 @@ function permissionMiddleware(permissionSlugs: string[], storeFrom?: StoreResolv
             const { roles } = await resolveRoles(req, storeUuid);
             if (roles.has("OWNER") || roles.has("TENANT_ADMIN")) {
                 return next();
+            }
+            // hasPermission also reads grants made to the person; on a POS
+            // token those need a current assignment at the store too
+            if (req.user?.scope === "pos" && roles.size === 0) {
+                return res.status(403).json({ error: "FORBIDDEN", message: "Insufficient permissions" });
             }
 
             for (const permissionSlug of permissionSlugs) {
