@@ -70,7 +70,7 @@ export class MenuService {
 
         // Exception dates are the store's calendar dates, kept as UTC midnight
         const today = new Date(`${storeLocalTime(new Date(), store.timezone).date}T00:00:00.000Z`);
-        const [version, hours, hourExceptions] = await Promise.all([
+        const [version, hours, hourExceptions, stock] = await Promise.all([
             getCacheVersion(`menu:${storeUuid}`),
             prisma.storeOpeningHour.findMany({
                 where: { storeUuid, isActive: true },
@@ -86,6 +86,11 @@ export class MenuService {
                 select: { exceptionDate: true, name: true, isClosed: true, is24Hours: true, customHours: true },
                 orderBy: { exceptionDate: "asc" },
             }),
+            prisma.inventoryItem.findMany({
+                where: { tenantUuid, storeUuid, product: { trackInventory: true } },
+                select: { productUuid: true, availableStock: true },
+                orderBy: { productUuid: "asc" },
+            }),
         ]);
 
         const storeInfo = {
@@ -98,10 +103,10 @@ export class MenuService {
                 ...e, date: exceptionDate.toISOString().slice(0, 10),
             })),
         };
-        // Changing the hours touches neither the menu version nor the store
-        // row, so the store block is hashed as well
+        // Neither a change of hours nor a sale touches the menu version or the
+        // store row, so the store block and the stock are hashed as well
         const hash = crypto.createHash("sha256")
-            .update(JSON.stringify([tenantUuid, storeUuid, version, store.updatedAt, storeInfo]))
+            .update(JSON.stringify([tenantUuid, storeUuid, version, store.updatedAt, storeInfo, stock]))
             .digest("hex").slice(0, 32);
 
         return {
@@ -112,7 +117,18 @@ export class MenuService {
                     300,
                     () => this.buildMenu({ tenantUuid, storeUuid, includeUnavailable: true, withSchedules: true })
                 );
-                return { ...menu, store: storeInfo };
+                // The cached menu's stock may be minutes old; this is what the
+                // ETag stands for
+                const available = new Map(stock.map((item) => [item.productUuid, item.availableStock]));
+                const categories = menu.categories.map((category) => ({
+                    ...category,
+                    products: category.products.map((product) => {
+                        if (!product.trackInventory) return product;
+                        const currentStock = available.get(product.uuid) ?? 0;
+                        return { ...product, currentStock, inStock: currentStock > 0 };
+                    }),
+                }));
+                return { ...menu, categories, store: storeInfo };
             },
         };
     }

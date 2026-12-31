@@ -60,6 +60,7 @@ const { bumpCacheVersion } = await import("../src/infrastructure/cache/cacheVers
 const { MenuService } = await import("../src/services/menu/menu.service.ts");
 const { AutoCancelOrdersJob } = await import("../src/jobs/Order/autoCancelOrders.job.ts");
 const { OrderCancellationService } = await import("../src/services/order/OrderCancellation.service.ts");
+const { StoreStatusService } = await import("../src/services/store/StoreStatus.service.ts");
 const { InventoryOrderService } = await import("../src/services/inventory/InventoryOrder.service.ts");
 
 let failures = 0;
@@ -295,6 +296,13 @@ async function run() {
     const shortAlerts = await alertsFor(three.clientOrderUuid);
     check("  one alert", shortAlerts.map((x) => `${x.alertType} ${x.category} ${x.message}`).join(), "INVENTORY_LOW OPERATIONAL Scarce: 1 short");
 
+    const beforeSale = await catalog(pos);
+    check("the till's catalog has that stock", `${inCatalog(beforeSale, scarce)?.inStock} ${inCatalog(beforeSale, scarce)?.currentStock}`, "false 0");
+    await prisma.inventoryItem.update({ where: { productUuid: soldOut }, data: { currentStock: 4, availableStock: 4, quantity: 4 } });
+    const restocked = await catalog(pos, s1.uuid, { "If-None-Match": beforeSale.etag! });
+    check("  and only its stock changing is a new catalog", `${restocked.status} ${inCatalog(restocked, soldOut)?.inStock} ${inCatalog(restocked, soldOut)?.currentStock}`, "200 true 4");
+    check("  unchanged since", (await catalog(pos, s1.uuid, { "If-None-Match": restocked.etag! })).status, 304);
+
     console.log("\n5. The cash");
     const opened = await call("POST", "/staff/cash-drawer/open", pos, { storeUuid: s1.uuid, startingCash: 1000, terminalId: till.uuid });
     const drawerUuid: string = opened.body.drawer.uuid;
@@ -504,6 +512,20 @@ async function run() {
     }
     check("a colleague, normal sign-in", outcome((await results(cashier.token, act("CLOCK_OUT", 5, { actorUserUuid: colleague.userUuid })))[0]), "error ACTOR_NOT_ALLOWED");
     check("POS token, their other store", answer(await send(posAsManager, [act("CLOCK_IN", 5)], s2.uuid)), "404 STORE_NOT_FOUND");
+
+    console.log("\n11. A store closed while a till was offline");
+    const pos3 = await (await tillAt(s2.uuid, manager)).unlock(cashier);
+    const statusChange = { tenantUuid: a.uuid, storeUuid: s2.uuid, changedBy: { userUuid: manager.userUuid, tenantUserUuid: manager.tenantUserUuid }, ipAddress: "::1", userAgent: "t" };
+    await StoreStatusService.deactivate({ ...statusChange, reason: "Closed for the season" });
+    const atS2 = (offlineSale?: unknown) => entry(foreign, offlineSale, { storeUuid: s2.uuid });
+    const earlier = atS2(sale());
+    check("sold before it closed", await one(pos3, earlier), "CREATED");
+    check("  sent again", await one(pos3, earlier), "REPLAYED");
+    check("sold after", await one(pos3, atS2(sale(cashier, { soldAt: ago(-1).toISOString() }))), "REJECTED STORE_INACTIVE");
+    check("an ordinary order", await one(pos3, atS2()), "REJECTED STORE_INACTIVE");
+    check("a normal sign-in", await one(cashier.token, atS2(sale())), "REJECTED STORE_INACTIVE");
+    await prisma.store.update({ where: { uuid: s2.uuid }, data: { status: "SUSPENDED" } });
+    check("suspended instead", await one(pos3, atS2(sale())), "REJECTED STORE_INACTIVE");
 }
 
 let exitCode = 1;

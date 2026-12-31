@@ -93,8 +93,15 @@ export class OrderSyncService{
             userUuid: input.userUuid,
             storeUuid: input.clientOrder.storeUuid,
         });
-        // A deactivated store takes no orders, offline ones included
-        await StoreStatusService.assertOperational(storeUuid);
+        // A deactivated store takes no orders, offline ones included, except
+        // a sale a till made before the store closed: that cash is taken
+        const { offlineSale } = input.clientOrder;
+        const closedSince = input.posStoreUuid && offlineSale
+            ? await StoreStatusService.closedSince(input.tenantUuid, storeUuid)
+            : null;
+        if (!closedSince || !offlineSale || new Date(offlineSale.soldAt) >= closedSince) {
+            await StoreStatusService.assertOperational(storeUuid);
+        }
 
         try {
             // The client's uuid is the primary key, which is what makes a

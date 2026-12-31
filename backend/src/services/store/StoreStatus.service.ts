@@ -42,6 +42,23 @@ export class StoreStatusService {
         }
     }
 
+    // When a store that is closed now was deactivated. Null if it is open, or
+    // not trading for another reason (suspended, or its tenant is).
+    static async closedSince(tenantUuid: string, storeUuid: string): Promise<Date | null> {
+        if (!tenantUuid || !storeUuid) return null;
+        const store = await prisma.store.findFirst({
+            where: { uuid: storeUuid, tenantUuid, status: "INACTIVE", deletedAt: null, tenant: { status: "ACTIVE" } },
+            select: { uuid: true },
+        });
+        if (!store) return null;
+        const last = await prisma.auditLog.findFirst({
+            where: { tenantUuid, storeUuid, action: { in: ["STORE_DEACTIVATED", "STORE_REACTIVATED"] } },
+            orderBy: { createdAt: "desc" },
+            select: { action: true, createdAt: true },
+        });
+        return last?.action === "STORE_DEACTIVATED" ? last.createdAt : null;
+    }
+
     static async belongsToTenant(storeUuid: string, tenantUuid: string): Promise<boolean> {
         if (!storeUuid || !tenantUuid) return false;
         return (await prisma.store.count({ where: { uuid: storeUuid, tenantUuid } })) > 0;
