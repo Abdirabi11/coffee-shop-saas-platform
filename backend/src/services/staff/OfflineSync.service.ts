@@ -591,15 +591,16 @@ export class OfflineSyncService {
 
     private static async getTodayShifts(storeUuid: string) {
         const { ShiftManagementService } = await import("./ShiftManagement.service.ts");
-        return ShiftManagementService.getStoreShifts({
-            storeUuid,
-            date: new Date(),
-        });
+        return ShiftManagementService.getStoreShifts({ storeUuid });
     }
 
     private static async getActiveStaff(storeUuid: string) {
         const { StaffManagementService } = await import("./StaffManagement.service.ts");
-        return StaffManagementService.getStoreStaff(storeUuid, false);
+        const staff = await StaffManagementService.getStoreStaff(storeUuid, false);
+        // Every till downloads this. Who has no PIN yet, or may open a
+        // drawer, is for those who manage staff.
+        return staff.map(({ userUuid, firstName, lastName, email, phoneNumber, profilePhoto, role, isPrimary, employmentStatus, canAccessPOS }) =>
+            ({ userUuid, firstName, lastName, email, phoneNumber, profilePhoto, role, isPrimary, employmentStatus, canAccessPOS }));
     }
 
     private static async getActiveCashDrawer(userUuid: string, storeUuid: string) {

@@ -38,7 +38,7 @@ export class AccessRevocationService {
     }) {
         const now = new Date();
 
-        const result = await prisma.$transaction(async (tx) => {
+        const summary = await prisma.$transaction(async (tx) => {
             const member = await tx.tenantUser.findUnique({
                 where: { tenantUuid_userUuid: { tenantUuid: input.tenantUuid, userUuid: input.userUuid } },
                 select: { uuid: true },
@@ -127,7 +127,6 @@ export class AccessRevocationService {
             });
 
             return {
-                storeUuids: assignments.map((a) => a.storeUuid),
                 storeAssignmentsRevoked: assignments.length,
                 timeEntriesClosed: openEntries.length,
                 drawersClosed,
@@ -149,11 +148,7 @@ export class AccessRevocationService {
 
         await invalidateCache(`staff:user:${input.userUuid}`).catch(() => {});
         await invalidateCache(`staff:tenant:${input.tenantUuid}`).catch(() => {});
-        for (const storeUuid of result.storeUuids) {
-            await invalidateCache(`staff:store:${storeUuid}`).catch(() => {});
-        }
 
-        const { storeUuids, ...summary } = result;
         logWithContext("info", "[AccessRevocation] Tenant access revoked", {
             tenantUuid: input.tenantUuid,
             userUuid: input.userUuid,

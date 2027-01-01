@@ -1,9 +1,9 @@
-import type { EmploymentStatus, StoreRole } from "@prisma/client";
+import { Prisma, type EmploymentStatus, type StoreRole } from "@prisma/client";
 import bcrypt from "bcrypt";
 import crypto from "crypto";
 import prisma from "../../config/prisma.ts"
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
-import { invalidateCache, withCache } from "../../infrastructure/cache/cache.ts";
+import { invalidateCache } from "../../infrastructure/cache/cache.ts";
 import { MetricsService } from "../../infrastructure/observability/MetricsService.ts";
 import { PlanLimitService } from "../billing/PlanLimit.service.ts";
 import { AccessRevocationService } from "./AccessRevocation.service.ts";
@@ -12,6 +12,22 @@ import { AppError } from "../../utils/AppError.ts";
 import { posFlagsForRole } from "../../domain/auth/posFlags.ts";
 
 export const PIN_FORMAT = /^\d{4,6}$/;
+
+// Phone and email are unique across the platform, since they are logins
+function identityTaken(error: unknown): AppError | null {
+    if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2002") return null;
+    const fields = JSON.stringify(error.meta?.target ?? "");
+    if (fields.includes("phoneNumber")) {
+        return new AppError(409, "PHONE_ALREADY_REGISTERED", "This phone number is already registered");
+    }
+    if (fields.includes("email")) return new AppError(409, "EMAIL_ALREADY_IN_USE", "This email is already registered");
+    return null;
+}
+
+// What a store assignment lets someone do at the till
+const ACCESS_FIELDS = {
+    storeUuid: true, role: true, canAccessPOS: true, canOpenDrawer: true, canCloseDrawer: true,
+} satisfies Prisma.UserStoreSelect;
 
 export class StaffManagementService {
   
@@ -123,9 +139,6 @@ export class StaffManagementService {
 
             // Invalidate cache
             await invalidateCache(`staff:tenant:${input.tenantUuid}`);
-            for (const storeUuid of input.storeUuids) {
-                await invalidateCache(`staff:store:${storeUuid}`);
-            }
 
             return user;
 
@@ -133,7 +146,7 @@ export class StaffManagementService {
             logWithContext("error", "[StaffManagement] Failed to create staff", {
                 error: error.message,
             });
-            throw error;
+            throw identityTaken(error) ?? error;
         }
     }
 
@@ -146,6 +159,7 @@ export class StaffManagementService {
         phoneNumber?: string;
         employmentStatus?: string;
         certifications?: any;
+        payRate?: number; // the caller has checked who may set it
         // Flags on their assignment at one store
         storeAccess?: {
             storeUuid: string;
@@ -170,11 +184,18 @@ export class StaffManagementService {
                 [storeAccess] = await tx.userStore.updateManyAndReturn({
                     where: { userUuid: input.userUuid, storeUuid, tenantUuid: input.tenantUuid, isActive: true },
                     data: flags,
-                    select: { storeUuid: true, role: true, canAccessPOS: true, canOpenDrawer: true, canCloseDrawer: true },
+                    select: ACCESS_FIELDS,
                 });
                 if (!storeAccess) {
                     throw new AppError(404, "STORE_ACCESS_NOT_FOUND", "This person isn't assigned to that store");
                 }
+            }
+
+            if (input.payRate !== undefined) {
+                await tx.tenantUser.update({
+                    where: { tenantUuid_userUuid: { tenantUuid: input.tenantUuid, userUuid: input.userUuid } },
+                    data: { payRate: input.payRate },
+                });
             }
 
             const user = await tx.user.update({
@@ -199,13 +220,11 @@ export class StaffManagementService {
                 },
             });
 
-            return { user, storeAccess };
-        });
+            return { user, storeAccess, payRate: input.payRate };
+        }).catch((error) => { throw identityTaken(error) ?? error; });
 
         // Invalidate cache
         await invalidateCache(`staff:user:${input.userUuid}`);
-        // getStoreStaff keys end in :true / :false, so only the prefix form clears them
-        if (input.storeAccess) await invalidateCache(`staff:store:${input.storeAccess.storeUuid}:*`);
 
         return result;
     }
@@ -273,7 +292,6 @@ export class StaffManagementService {
         });
 
         // Invalidate cache
-        await invalidateCache(`staff:store:${input.storeUuid}`);
         await invalidateCache(`staff:user:${input.userUuid}:stores`);
 
         return userStore;
@@ -312,28 +330,28 @@ export class StaffManagementService {
         });
 
         // Invalidate cache
-        await invalidateCache(`staff:store:${input.storeUuid}`);
         await invalidateCache(`staff:user:${input.userUuid}:stores`);
     }
 
-    //pdate role at specific store
+    // The role of someone working at the store. Takes the new role's drawer
+    // flags with it, as granting does; the same role again changes nothing.
     static async updateStoreRole(input: {
+        tenantUuid: string;
         userUuid: string;
         storeUuid: string;
-        newRole: string;
+        newRole: StoreRole;
     }) {
-        const userStore = await prisma.userStore.update({
-            where: {
-                    userUuid_storeUuid: {
-                    userUuid: input.userUuid,
-                    storeUuid: input.storeUuid,
-                },
-            },
-            data: {
-                role: input.newRole as StoreRole,
-                ...posFlagsForRole(input.newRole as StoreRole),
-            },
+        const assignment = { tenantUuid: input.tenantUuid, userUuid: input.userUuid, storeUuid: input.storeUuid, isActive: true };
+        const [changed] = await prisma.userStore.updateManyAndReturn({
+            where: { ...assignment, role: { not: input.newRole } },
+            data: { role: input.newRole, ...posFlagsForRole(input.newRole) },
+            select: ACCESS_FIELDS,
         });
+        if (!changed) {
+            const current = await prisma.userStore.findFirst({ where: assignment, select: ACCESS_FIELDS });
+            if (!current) throw new AppError(404, "STORE_ACCESS_NOT_FOUND", "This person isn't assigned to that store");
+            return current;
+        }
 
         logWithContext("info", "[StaffManagement] Store role updated", {
             userUuid: input.userUuid,
@@ -341,10 +359,10 @@ export class StaffManagementService {
             newRole: input.newRole,
         });
 
-        // Invalidate cache
-        await invalidateCache(`staff:user:${input.userUuid}:permissions`);
+        // What the till is given for offline use
+        await invalidateCache(`permissions:user:${input.userUuid}:store:${input.storeUuid}`);
 
-        return userStore;
+        return changed;
     }
 
     static async transferStaff(input: {
@@ -418,59 +436,57 @@ export class StaffManagementService {
             to: input.toStoreUuid,
             reason: input.reason,
         });
-
-        // Invalidate cache
-        await invalidateCache(`staff:store:${input.fromStoreUuid}`);
-        await invalidateCache(`staff:store:${input.toStoreUuid}`);
     }
 
-    //Get staff by store (for offline caching)
+    // Who works at a store. Not cached: too many things change it (hiring,
+    // invitations, roles, PINs, termination), and the cache outlived them.
     static async getStoreStaff(storeUuid: string, includeInactive = false) {
-        const cacheKey = `staff:store:${storeUuid}:${includeInactive}`;
-
-        return withCache(cacheKey, 300, async () => {
-            const userStores = await prisma.userStore.findMany({
-                where: {
-                    storeUuid,
-                    ...(includeInactive ? {} : { isActive: true }),
-                },
-                include: {
-                    user: {
-                        select: {
-                            uuid: true,
-                            firstName: true,
-                            lastName: true,
-                            email: true,
-                            phoneNumber: true,
-                            profilePhoto: true,
-                            employmentStatus: true,
-                        },
+        const userStores = await prisma.userStore.findMany({
+            where: {
+                storeUuid,
+                ...(includeInactive ? {} : { isActive: true }),
+            },
+            include: {
+                user: {
+                    select: {
+                        uuid: true,
+                        firstName: true,
+                        lastName: true,
+                        email: true,
+                        phoneNumber: true,
+                        profilePhoto: true,
+                        employmentStatus: true,
+                        pinHash: true, // only to say whether there is one
                     },
                 },
-                orderBy: [
-                    { isPrimary: "desc" },
-                    { user: { firstName: "asc" } },
-                ],
-            });
-
-            return userStores.map((us) => ({
-                userUuid: us.userUuid,
-                firstName: us.user.firstName,
-                lastName: us.user.lastName,
-                email: us.user.email,
-                phoneNumber: us.user.phoneNumber,
-                profilePhoto: us.user.profilePhoto,
-                role: us.role,
-                isPrimary: us.isPrimary,
-                employmentStatus: us.user.employmentStatus,
-                canAccessPOS: us.canAccessPOS,
-            }));
+            },
+            orderBy: [
+                { isPrimary: "desc" },
+                { user: { firstName: "asc" } },
+            ],
         });
+
+        return userStores.map((us) => ({
+            userUuid: us.userUuid,
+            firstName: us.user.firstName,
+            lastName: us.user.lastName,
+            email: us.user.email,
+            phoneNumber: us.user.phoneNumber,
+            profilePhoto: us.user.profilePhoto,
+            role: us.role,
+            isPrimary: us.isPrimary,
+            isActive: us.isActive,
+            employmentStatus: us.user.employmentStatus,
+            hasPin: us.user.pinHash !== null,
+            canAccessPOS: us.canAccessPOS,
+            canOpenDrawer: us.canOpenDrawer,
+            canCloseDrawer: us.canCloseDrawer,
+        }));
     }
 
     // Profile of a member of this tenant, with safe fields only: no password
     // or PIN hashes, OTP/reset/verification tokens, token version, ban or
-    // login-tracking data. Memberships and store assignments are limited to
+    // login-tracking data, only whether there is a PIN. Memberships and store assignments are limited to
     // this tenant, and payRate is included only when includePay is set.
     // Not cached: the old cache held the full User row in Redis.
     static async getStaffProfile(input: { tenantUuid: string; userUuid: string; includePay: boolean }) {
@@ -494,6 +510,7 @@ export class StaffManagementService {
                 preferredLanguage: true,
                 timezone: true,
                 createdAt: true,
+                pinHash: true,
                 tenantUsers: {
                     where: { tenantUuid: input.tenantUuid, isActive: true },
                     select: {
@@ -509,6 +526,9 @@ export class StaffManagementService {
                     select: {
                         role: true,
                         isPrimary: true,
+                        canAccessPOS: true,
+                        canOpenDrawer: true,
+                        canCloseDrawer: true,
                         store: { select: { uuid: true, name: true } },
                     },
                 },
@@ -519,7 +539,8 @@ export class StaffManagementService {
             throw new Error("STAFF_NOT_FOUND");
         }
 
-        return user;
+        const { pinHash, ...profile } = user;
+        return { ...profile, hasPin: pinHash !== null };
     }
 
     static async resetPIN(input: {

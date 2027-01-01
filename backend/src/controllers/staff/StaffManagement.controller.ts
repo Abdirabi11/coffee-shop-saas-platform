@@ -1,6 +1,6 @@
 import type { Request, Response } from "express";
 import { planLimitErrorResponse } from "../../services/billing/PlanLimit.service.ts";
-import { PIN_FORMAT, StaffManagementService } from "../../services/staff/StaffManagement.service.ts";
+import { StaffManagementService } from "../../services/staff/StaffManagement.service.ts";
 import { PermissionManagementService } from "../../services/staff/PermissionManagement.service.ts";
 import prisma from "../../config/prisma.ts";
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
@@ -22,6 +22,7 @@ const TENANT_ADMIN_RANK = 2;
 export class StaffManagementController {
   
     //POST /api/staff
+    // Body: createStaffSchema
     static async createStaff(req: Request, res: Response) {
         try {
             const tenantUuid = req.tenant!.uuid;
@@ -41,32 +42,12 @@ export class StaffManagementController {
                 certifications,
             } = req.body;
 
-            if (!storeUuids || storeUuids.length === 0) {
-                return res.status(400).json({
-                    error: "VALIDATION_ERROR",
-                    message: "At least one store is required",
-                });
-            };
-
-            if (!PIN_FORMAT.test(pin)) {
-                return res.status(400).json({
-                    error: "VALIDATION_ERROR",
-                    message: "PIN must be 4 to 6 digits",
-                });
-            };
-
             // Tenant role and each store role must be below the caller's own,
             // at stores of this tenant (the service defaults a store to CASHIER)
             assertCanAssignTenantRole(req, role ?? "STAFF");
             for (const storeUuid of storeUuids) {
                 await assertStoreInTenant(req, storeUuid);
                 await assertCanAssignStoreRole(req, storeUuid, (storeRoles || {})[storeUuid] || "CASHIER");
-            }
-
-            if (!phoneNumber) {
-                throw new AppError(400, "VALIDATION_ERROR", "Phone number is required", [
-                    { field: "phoneNumber", message: "Phone number is required" },
-                ]);
             }
 
             const user = await StaffManagementService.createStaff({
@@ -200,7 +181,8 @@ export class StaffManagementController {
 
     //PATCH /api/staff/:userUuid
     // Body: updateStaffSchema. canAccessPOS, canOpenDrawer and canCloseDrawer
-    // change the person's assignment at the store the request names.
+    // change the person's assignment at the store the request names. payRate is
+    // for owners and tenant admins, who are also the only ones shown it.
     static async updateStaff(req: Request, res: Response) {
         try {
             const { userUuid } = req.params;
@@ -214,12 +196,17 @@ export class StaffManagementController {
                 canAccessPOS,
                 canOpenDrawer,
                 canCloseDrawer,
+                payRate,
             } = req.body;
+
+            if (payRate !== undefined && callerTenantRank(req) < TENANT_ADMIN_RANK) {
+                throw new AppError(403, "PAY_RATE_NOT_ALLOWED", "Only the owner or a tenant admin can change pay rates");
+            }
 
             const target = await findTenantMember(req, { userUuid });
             const flags = { canAccessPOS, canOpenDrawer, canCloseDrawer };
             const editsFlags = Object.values(flags).some((v) => v !== undefined);
-            const editsProfile = [firstName, lastName, email, phoneNumber, employmentStatus, certifications]
+            const editsProfile = [firstName, lastName, email, phoneNumber, employmentStatus, certifications, payRate]
                 .some((v) => v !== undefined);
 
             // Flags concern one store, so ranking above the target there is
@@ -248,6 +235,7 @@ export class StaffManagementController {
                 phoneNumber,
                 employmentStatus,
                 certifications,
+                payRate,
                 storeAccess,
             });
 
@@ -305,6 +293,31 @@ export class StaffManagementController {
                 error: "INTERNAL_SERVER_ERROR",
                 message: error.message,
             });
+        }
+    }
+
+    //PATCH /api/staff/:userUuid/store-access/:storeUuid  { role }
+    static async updateStoreRole(req: Request, res: Response) {
+        try {
+            const { userUuid, storeUuid } = req.params;
+            const { role } = req.body;
+
+            // As for granting: above both the role they have and the one they get
+            await assertStoreInTenant(req, storeUuid);
+            await assertCanModifyStoreMember(req, await findTenantMember(req, { userUuid }), storeUuid);
+            await assertCanAssignStoreRole(req, storeUuid, role);
+
+            const storeAccess = await StaffManagementService.updateStoreRole({
+                tenantUuid: req.tenant!.uuid,
+                userUuid,
+                storeUuid,
+                newRole: role,
+            });
+
+            return res.status(200).json({ success: true, storeAccess });
+        } catch (error) {
+            if (error instanceof RoleAssignmentError) throw new AppError(error.status, error.code, error.code);
+            throw error;
         }
     }
 
