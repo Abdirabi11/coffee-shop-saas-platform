@@ -8,17 +8,37 @@ import { MenuCacheService } from "../menu/menuCache.service.ts";
 // tenant's category is not found (404), never modified.
 export class CategoryAdminService {
 
+    // Everything the menu editor needs, hidden and empty ones included.
+    // isAvailable is the manual switch here, not the outcome of the schedule.
     static async getCategories(tenantUuid: string, storeUuid: string) {
         return prisma.category.findMany({
             where: { tenantUuid, storeUuid },
             orderBy: { order: "asc" },
             include: {
                 products: {
+                    where: { isDeleted: false },
+                    orderBy: { order: "asc" },
                     select: {
                         uuid: true,
                         name: true,
+                        description: true,
+                        imageUrl: true,
+                        sku: true,
+                        basePrice: true,
+                        tags: true,
+                        calories: true,
+                        preparationTime: true,
+                        order: true,
                         isActive: true,
                         isAvailable: true,
+                        isFeatured: true,
+                        trackInventory: true,
+                        availableDays: true,
+                        timeSlots: true,
+                        availableFrom: true,
+                        availableUntil: true,
+                        updatedAt: true,
+                        optionGroups: { orderBy: { displayOrder: "asc" }, select: { optionGroupUuid: true } },
                     },
                 },
             },

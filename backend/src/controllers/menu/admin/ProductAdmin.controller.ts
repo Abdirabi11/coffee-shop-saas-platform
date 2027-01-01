@@ -21,7 +21,7 @@ export class ProductAdminController {
                 return res.status(400).json({ error: "CATEGORY_NOT_IN_STORE", message: "Category does not belong to this store" });
             }
             if (error.code === "P2002") {
-                return res.status(400).json({ error: "DUPLICATE_PRODUCT", message: "A product with this name already exists in this category" });
+                return res.status(400).json({ error: "DUPLICATE_PRODUCT", message: "A product with this SKU already exists in this store" });
             }
             const limited = planLimitErrorResponse(res, error);
             if (limited) return limited;
@@ -45,6 +45,9 @@ export class ProductAdminController {
             }
             if (error.message === "CATEGORY_NOT_IN_STORE") {
                 return res.status(400).json({ error: "CATEGORY_NOT_IN_STORE", message: "Category does not belong to this store" });
+            }
+            if (error.code === "P2002") {
+                return res.status(400).json({ error: "DUPLICATE_PRODUCT", message: "A product with this SKU already exists in this store" });
             }
             return res.status(500).json({ error: "INTERNAL_SERVER_ERROR", message: "Failed to update product" });
         }

@@ -44,6 +44,9 @@ export class CategoryAdminController {
             if (error.message === "CATEGORY_NOT_FOUND") {
                 return res.status(404).json({ error: "CATEGORY_NOT_FOUND", message: "Category not found" });
             }
+            if (error.code === "P2002") {
+                return res.status(400).json({ error: "DUPLICATE_CATEGORY", message: "A category with this name already exists" });
+            }
             return res.status(500).json({ error: "INTERNAL_SERVER_ERROR", message: "Failed to update category" });
         }
     }
