@@ -68,3 +68,13 @@ export const staffProfile = inside("profile", z.object({
     })),
 }).transform(({ userStores, ...person }) => ({ ...person, stores: userStores })));
 export type StaffProfile = z.output<typeof staffProfile>;
+
+// Everyone with a membership, which includes customers who have ordered
+export const members = inside("data", z.array(z.object({ uuid: z.string(), role: zOpenEnum(TenantRole) })));
+
+// Newest first, for the whole business
+export const auditLog = inside("data", z.array(z.object({ action: z.string(), storeUuid: z.string().nullable(), createdAt: z.string() })));
+
+export const terminals = inside("data", z.object({
+    terminals: z.array(z.object({ uuid: z.string(), name: z.string(), revokedAt: z.string().nullable() })),
+}).transform(({ terminals }) => terminals));

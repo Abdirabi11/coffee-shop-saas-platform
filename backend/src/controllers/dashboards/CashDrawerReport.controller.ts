@@ -72,9 +72,7 @@ export class CashDrawerReportController {
     static async getDailySummary(req: Request, res: Response) {
         try {
             const { storeUuid } = req.params;
-            const date = req.query.date
-                ? new Date(req.query.date as string)
-                : undefined;
+            const { date } = req.query as { date?: string }; // validated by storeDaySchema
         
             const data = await CashDrawerReportService.getDailySummary(
                 storeUuid,

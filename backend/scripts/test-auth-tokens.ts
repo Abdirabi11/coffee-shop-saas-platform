@@ -141,9 +141,11 @@ async function main() {
             check("  ...client type stored", row.clientType, type);
             check("  ...raw token not stored", await prisma.refreshToken.count({ where: { token } }), 0);
         }
-        const burst = await Promise.all(Array.from({ length: 6 }, (_, i) => login(owner, native(`burst-${i}`))));
-        check("six logins at once", burst.map((r) => r.status).join(), "200,200,200,200,200,200");
-        check("  ...tokens all differ", new Set(burst.map((r) => r.body.refreshToken)).size, 6);
+        // Five: all that one account gets in 15 minutes
+        const burster = await user("Burst");
+        const burst = await Promise.all(Array.from({ length: 5 }, (_, i) => login(burster, native(`burst-${i}`))));
+        check("five logins at once", burst.map((r) => r.status).join(), "200,200,200,200,200");
+        check("  ...tokens all differ", new Set(burst.map((r) => r.body.refreshToken)).size, 5);
 
         console.log("\nNative: body only");
         check("login sets no cookie", phone.setCookies.length, 0);

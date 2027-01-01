@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@coffee-shop/shared-types": "workspace:*",
+    "socket.io-client": "^4.8.4",
     "zod": "catalog:"
   },
   "devDependencies": {
@@ -25,6 +26,7 @@
     "jsdom": "^31.3.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
+    "socket.io": "^4.8.3",
     "typescript": "catalog:",
     "vitest": "catalog:"
   },

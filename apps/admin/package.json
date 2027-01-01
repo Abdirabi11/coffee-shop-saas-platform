@@ -1,0 +1,47 @@
+{
+  "name": "@coffee-shop/admin",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "eslint .",
+    "test": "vitest run --dir src",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "@coffee-shop/api-client": "workspace:*",
+    "@coffee-shop/shared-types": "workspace:*",
+    "@hookform/resolvers": "^7.1.2",
+    "@tanstack/react-query": "^5.109.0",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "radix-ui": "^1.10.1",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-hook-form": "^7.94.0",
+    "react-router": "^8.5.5",
+    "tailwind-merge": "^3.7.3",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@tailwindcss/vite": "^4.3.5",
+    "@testing-library/dom": "^10.4.1",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.15",
+    "@types/node": "^25.0.3",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "eslint": "catalog:",
+    "jsdom": "^31.3.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "catalog:",
+    "vite": "^8.4.6",
+    "vitest": "catalog:"
+  }
+}

@@ -346,7 +346,8 @@ export class MenuService {
         }
     }
  
-    // Get single product
+    // Get single product, by the public route: only what the menu itself shows,
+    // so a product that is hidden, or in a hidden category, isn't found
     static async getProduct(input: {
         tenantUuid: string;
         storeUuid: string;
@@ -357,7 +358,7 @@ export class MenuService {
             const product = await prisma.product.findUnique({
                 where: { uuid: input.productUuid },
                 include: {
-                    category: { select: { uuid: true, name: true } },
+                    category: { select: { uuid: true, name: true, isActive: true } },
                     store: { select: { timezone: true } },
                     inventory: { select: { availableStock: true } },
                     optionGroups: {
@@ -379,6 +380,9 @@ export class MenuService {
             if (!product || product.storeUuid !== input.storeUuid || product.tenantUuid !== input.tenantUuid) {
                 throw new Error("PRODUCT_NOT_FOUND");
             }
+            if (!product.isActive || product.isDeleted || !product.category?.isActive) {
+                throw new Error("PRODUCT_NOT_FOUND");
+            }
  
             const now = new Date();
             const isAvailable = this.checkAvailability(product, now, storeLocalTime(now, product.store.timezone));
@@ -397,7 +401,7 @@ export class MenuService {
                 description: product.description,
                 imageUrl: product.imageUrl,
                 basePrice: product.basePrice,
-                category: product.category,
+                category: { uuid: product.category.uuid, name: product.category.name },
                 isActive: product.isActive,
                 isAvailable,
                 isFeatured: product.isFeatured,

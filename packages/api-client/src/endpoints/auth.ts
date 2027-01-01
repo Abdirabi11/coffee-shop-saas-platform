@@ -33,6 +33,9 @@ export const auth = {
     verifyEmail: defineEndpoint({ method: "GET", path: "/api/auth/email/verify", scope: "public", query: z.object({ token: z.string().min(1) }), response: s.verifiedEmail }),
     sendVerificationEmail: defineEndpoint({ method: "POST", path: "/api/auth/email/resend", scope: "user", response: zDone }),
 
+    // The first one, for an account without: else 409 PASSWORD_ALREADY_SET.
+    // Every session goes on.
+    setPassword: defineEndpoint({ method: "POST", path: "/api/auth/password/set", scope: "user", body: s.setPasswordBody, response: zDone }),
     changePassword: defineEndpoint({ method: "POST", path: "/api/auth/password/change", scope: "user", body: s.changePasswordBody, response: s.tokens }),
     forgotPassword: defineEndpoint({ method: "POST", path: "/api/auth/password/forgot", scope: "public", body: s.forgotPasswordBody, response: zDone }),
     resetPassword: defineEndpoint({ method: "POST", path: "/api/auth/password/reset", scope: "public", body: s.resetPasswordBody, response: zDone }),

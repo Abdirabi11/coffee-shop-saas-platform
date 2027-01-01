@@ -6,6 +6,7 @@ import { logWithContext } from "../../infrastructure/observability/Logger.ts";
 import { EmailService } from "../notification/Email.service.ts";
 import { PlanLimitService } from "../billing/PlanLimit.service.ts";
 import { posFlagsForRole } from "../../domain/auth/posFlags.ts";
+import { AppError } from "../../utils/AppError.ts";
 
 
 // Store-level role an invitee gets at each store they're given, when the
@@ -319,17 +320,20 @@ export class TenantInvitationService{
 
     //Revoke invitation
     static async revokeInvitation(input: {
+        tenantUuid: string;
         invitationUuid: string;
         revokedBy: string;
     }) {
-        await prisma.tenantInvitation.update({
-            where: { uuid: input.invitationUuid },
+        // Only a pending one: an accepted invitation is a membership by now
+        const { count } = await prisma.tenantInvitation.updateMany({
+            where: { uuid: input.invitationUuid, tenantUuid: input.tenantUuid, status: "PENDING" },
             data: {
                 status: "REVOKED",
                 revokedAt: new Date(),
                 revokedBy: input.revokedBy,
             },
         });
+        if (count === 0) throw new AppError(404, "INVITATION_NOT_FOUND", "No pending invitation with this id");
     
         logWithContext("info", "[TenantInvitation] Invitation revoked", {
             invitationUuid: input.invitationUuid,
@@ -343,6 +347,7 @@ export class TenantInvitationService{
                 tenantUuid,
                 status: "PENDING",
             },
+            omit: { token: true },
             orderBy: { createdAt: "desc" },
         });
     }

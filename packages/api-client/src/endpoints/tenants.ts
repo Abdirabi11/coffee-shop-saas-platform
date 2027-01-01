@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { defineEndpoint } from "../http/client.ts";
 import { zDone } from "../schemas/common.ts";
 import * as s from "../schemas/tenant.ts";
@@ -5,6 +6,8 @@ import * as s from "../schemas/tenant.ts";
 export const tenants = {
     // The caller becomes its owner; one per person. Next: a subscription.
     create: defineEndpoint({ method: "POST", path: "/api/tenant", scope: "user", body: s.createTenantBody, response: s.createdTenant }),
+    auditLog: defineEndpoint({ method: "GET", path: "/api/tenant/security/audit-logs", scope: "tenant", query: z.object({ limit: z.int().min(1) }), response: s.auditLog }),
+    members: defineEndpoint({ method: "GET", path: "/api/tenant/staff", scope: "tenant", response: s.members }),
 };
 
 export const invitations = {
@@ -17,7 +20,10 @@ export const invitations = {
 };
 
 export const staff = {
-    // Anyone may read their own: it is where someone with only store roles
-    // finds their stores
+    // Anyone may read their own
     profile: defineEndpoint({ method: "GET", path: "/api/staff/:userUuid", scope: "tenant", response: s.staffProfile }),
+};
+
+export const terminals = {
+    list: defineEndpoint({ method: "GET", path: "/api/pos/terminals", scope: "tenant", query: z.object({ storeUuid: z.uuid() }), response: s.terminals }),
 };

@@ -4,14 +4,15 @@ import { createSessionApi } from "../endpoints/session.ts";
 import type { ApiClient } from "../http/client.ts";
 import { TenantRequiredError } from "../http/errors.ts";
 import { type TenantKeys, tenantKeys } from "./keys.ts";
+import type { Realtime } from "../realtime/realtime.ts";
 import type { TenantSelection } from "./tenant.ts";
 
-type Api = { client: ApiClient; session: ReturnType<typeof createSessionApi>; tenant: TenantSelection };
+type Api = { client: ApiClient; session: ReturnType<typeof createSessionApi>; tenant: TenantSelection; realtime?: Realtime };
 const ApiContext = createContext<Api | null>(null);
 
 // Inside a QueryClientProvider
-export function ApiProvider({ client, tenant, children }: { client: ApiClient; tenant: TenantSelection; children?: ReactNode }) {
-    const api = useMemo(() => ({ client, tenant, session: createSessionApi(client) }), [client, tenant]);
+export function ApiProvider({ client, tenant, realtime, children }: { client: ApiClient; tenant: TenantSelection; realtime?: Realtime; children?: ReactNode }) {
+    const api = useMemo(() => ({ client, tenant, realtime, session: createSessionApi(client) }), [client, tenant, realtime]);
     return createElement(ApiContext.Provider, { value: api }, children);
 }
 
@@ -35,7 +36,7 @@ export function useMyQuery<T>(queryKey: QueryKey, read: Fetcher<T>) {
 }
 
 // Something of the selected business's; waits while there is none
-export function useTenantQuery<T>(key: (keys: TenantKeys) => QueryKey, read: Fetcher<T>, { enabled = true } = {}) {
+export function useTenantQuery<T>(key: (keys: TenantKeys) => QueryKey, read: Fetcher<T>, { enabled = true, refetchInterval }: { enabled?: boolean; refetchInterval?: number | false } = {}) {
     const { client, tenant } = useApi();
     const tenantUuid = useTenantUuid();
     return useQuery({
@@ -47,19 +48,20 @@ export function useTenantQuery<T>(key: (keys: TenantKeys) => QueryKey, read: Fet
             return read(client, signal);
         },
         enabled: enabled && tenantUuid !== null,
+        refetchInterval,
         retry: false,
     });
 }
 
-export function useMyMutation<V, T>(run: (client: ApiClient, variables: V) => Promise<T>, stale: QueryKey) {
+export function useMyMutation<V, T>(run: (client: ApiClient, variables: V) => Promise<T>, ...stale: QueryKey[]) {
     const { client } = useApi();
     const queries = useQueryClient();
     return useMutation({
         mutationFn: (variables: V) => run(client, variables),
-        onSuccess: () => queries.invalidateQueries({ queryKey: stale }),
+        onSuccess: () => Promise.all(stale.map((queryKey) => queries.invalidateQueries({ queryKey }))),
     });
 }
 
-export function useTenantMutation<V, T>(run: (client: ApiClient, variables: V) => Promise<T>, stale: (keys: TenantKeys) => QueryKey) {
-    return useMyMutation(run, stale(tenantKeys(useTenantUuid() ?? "")));
+export function useTenantMutation<V, T>(run: (client: ApiClient, variables: V) => Promise<T>, stale: (keys: TenantKeys) => QueryKey, ...alsoStale: QueryKey[]) {
+    return useMyMutation(run, stale(tenantKeys(useTenantUuid() ?? "")), ...alsoStale);
 }

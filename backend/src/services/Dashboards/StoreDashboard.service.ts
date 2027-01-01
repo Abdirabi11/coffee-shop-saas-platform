@@ -252,43 +252,39 @@ export class StoreDashboardService{
         });
     }
 
+    // Straight from the order items of completed orders, like the tenant
+    // dashboard. Not ProductDailyMetrics: its job runs at night, so it has
+    // nothing for today, and it files all of a product's sales under one store.
     static async getProductPerformance(storeUuid: string, input: {
         dateFrom: Date;
         dateTo: Date;
         limit?: number;
     }) {
-        const cacheKey = `dashboard:store:${storeUuid}:products:${rangeKey(input.dateFrom, input.dateTo)}:${input.limit || 10}`;
+        const limit = input.limit || 10;
+        const cacheKey = `dashboard:store:${storeUuid}:products:${rangeKey(input.dateFrom, input.dateTo)}:${limit}`;
 
-        return withCache(cacheKey, 300, async () => {
-            const productMetrics = await prisma.productDailyMetrics.groupBy({
+        return withCache(cacheKey, 60, async () => {
+            const sold = await prisma.orderItem.groupBy({
                 by: ["productUuid"],
                 where: {
-                    storeUuid,
-                    date: { gte: input.dateFrom, lte: input.dateTo },
+                    order: { storeUuid, status: "COMPLETED", createdAt: { gte: input.dateFrom, lt: input.dateTo } },
                 },
-                _sum: {
-                    quantitySold: true,
-                    revenueGross: true,
-                },
-                orderBy: {
-                    _sum: { quantitySold: "desc" },
-                },
-                take: input.limit || 10,
+                _sum: { quantity: true, finalPrice: true },
+                orderBy: [{ _sum: { quantity: "desc" } }, { productUuid: "asc" }],
+                take: limit,
             });
 
             const products = await prisma.product.findMany({
-                where: { uuid: { in: productMetrics.map((p) => p.productUuid) } },
+                where: { uuid: { in: sold.map((s) => s.productUuid) } },
                 select: { uuid: true, name: true, basePrice: true },
             });
+            const byUuid = new Map(products.map((p) => [p.uuid, p]));
 
-            return productMetrics.map((m) => {
-                const product = products.find((p) => p.uuid === m.productUuid);
-                return {
-                    product,
-                    quantitySold: m._sum.quantitySold || 0,
-                    revenue: m._sum.revenueGross || 0,
-                };
-            });
+            return sold.map((s) => ({
+                product: byUuid.get(s.productUuid),
+                quantitySold: s._sum.quantity ?? 0,
+                revenue: s._sum.finalPrice ?? 0,
+            }));
         });
     }
 }

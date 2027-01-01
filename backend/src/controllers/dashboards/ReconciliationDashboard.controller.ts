@@ -2,6 +2,8 @@ import type { Request, Response } from "express";
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
 import { ReconciliationDashboardService } from "../../services/Dashboards/ReconciliationDashboard.service.ts";
 
+type StoreDayQuery = { date?: string };
+
 export class ReconciliationDashboardController {
     // GET /api/v1/reconciliation/overview
     // Tenant-level reconciliation health card
@@ -28,14 +30,9 @@ export class ReconciliationDashboardController {
     static async getDailyReport(req: Request, res: Response) {
         try {
             const { storeUuid } = req.params;
-            const date = req.query.date
-                ? new Date(req.query.date as string)
-                : new Date();
-        
-            const data = await ReconciliationDashboardService.getDailyReport(
-                storeUuid,
-                date
-            );
+            const { date } = req.query as StoreDayQuery; // validated by storeDaySchema
+
+            const data = await ReconciliationDashboardService.getDailyReport(storeUuid, date);
             return res.status(200).json({ success: true, data });
         } catch (error: any) {
             logWithContext("error", "[ReconciliationCtrl] getDailyReport failed", {
@@ -50,7 +47,7 @@ export class ReconciliationDashboardController {
     static async getHistory(req: Request, res: Response) {
         try {
             const { storeUuid } = req.params;
-            const days = parseInt(req.query.days as string) || 30;
+            const days = Number(req.query.days); // validated by reconciliationHistorySchema
         
             const data = await ReconciliationDashboardService.getHistory({
                 storeUuid,
@@ -89,27 +86,13 @@ export class ReconciliationDashboardController {
     // Mark a variance as reviewed and resolved
     static async resolveVariance(req: Request, res: Response) {
         try {
-            const staff = (req as any).user;
             const { reconciliationUuid } = req.params;
-            const { resolutionNotes, resolution } = req.body;
-        
-            if (!resolutionNotes || resolutionNotes.length < 10) {
-                return res.status(400).json({
-                success: false,
-                error: "Resolution notes must be at least 10 characters",
-                });
-            };
-        
-            if (!["EXPLAINED", "CORRECTED", "ACCEPTED", "ESCALATED"].includes(resolution)) {
-                return res.status(400).json({
-                success: false,
-                error: "Invalid resolution type",
-                });
-            };
+            const { resolutionNotes, resolution } = req.body; // validated by resolveVarianceSchema
     
             const data = await ReconciliationDashboardService.resolveVariance({
+                tenantUuid: req.tenant!.uuid,
                 reconciliationUuid,
-                resolvedBy: staff.uuid,
+                resolvedBy: req.user!.userUuid,
                 resolutionNotes,
                 resolution,
             });

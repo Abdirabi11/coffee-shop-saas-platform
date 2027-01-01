@@ -289,6 +289,10 @@ async function storeTimezone(ctx: Ctx) {
         exceptionDate: new Date("2026-10-08"), reason: "Again", isClosed: true,
     }).then(() => "created", (e: any) => e.code);
     check("second exception on the same date is refused", duplicate, "P2002");
+    const listedAt = async (now: string) => (await StoreHoursService.getExceptions(store.uuid, new Date(now))).map((e) => e.exceptionDate.toISOString().slice(0, 10)).join();
+    check("exception list, Thu 10:00 LA: today's is in it", await listedAt("2026-10-08T17:00:00Z"), "2026-10-08,2026-10-10");
+    check("  ...Thu 22:00 LA, already Friday in UTC", await listedAt("2026-10-09T05:00:00Z"), "2026-10-08,2026-10-10");
+    check("  ...Fri 01:00 LA: Thursday's is gone", await listedAt("2026-10-09T08:00:00Z"), "2026-10-10");
 
     const cases: Array<[string, string, boolean]> = [
         ["2026-10-08T17:00:00Z", "Thu 10:00 LA, before the short day's custom hours", false],

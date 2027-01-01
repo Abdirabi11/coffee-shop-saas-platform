@@ -5,7 +5,7 @@ import { StoreController } from "../../controllers/store/Store.controller.ts";
 import { OnboardingController } from "../../controllers/tenant/Onboarding.controller.ts";
 import { rateLimitByUser } from "../../middlewares/rateLimitByTenant.middleware.ts";
 import { validateZod } from "../../middlewares/validateZod.ts";
-import { deactivateStoreSchema, storePricingSchema } from "../../validators/store.validator.ts";
+import { deactivateStoreSchema, storeBulkHoursSchema, storeExceptionSchema, storeHoursSchema, storePricingSchema } from "../../validators/store.validator.ts";
 
 
 
@@ -43,12 +43,12 @@ router.get("/:storeUuid/orders/active", authorizeStore("OWNER", "ADMIN", "MANAGE
 // ─── Store Hours ────────────────────────────────────────────
 router.get("/:storeUuid/hours", authorizeStore("OWNER", "ADMIN", "MANAGER"),  StoreController.getHours);
 router.get("/:storeUuid/hours/status", authorizeStore("OWNER", "ADMIN", "MANAGER", "CASHIER"), StoreController.getOpenStatus);
-router.put("/:storeUuid/hours", authorizeStore("OWNER", "ADMIN"), StoreController.setHours);
-router.put("/:storeUuid/hours/bulk", authorizeStore("OWNER", "ADMIN"), StoreController.setBulkHours);
+router.put("/:storeUuid/hours", authorizeStore("OWNER", "ADMIN"), validateZod(storeHoursSchema), StoreController.setHours);
+router.put("/:storeUuid/hours/bulk", authorizeStore("OWNER", "ADMIN"), validateZod(storeBulkHoursSchema), StoreController.setBulkHours);
  
 // ─── Hour Exceptions (holidays, closures) ───────────────────
 router.get("/:storeUuid/hours/exceptions", authorizeStore("OWNER", "ADMIN", "MANAGER"), StoreController.getExceptions);
-router.post("/:storeUuid/hours/exceptions", authorizeStore("OWNER", "ADMIN"), StoreController.addException);
+router.post("/:storeUuid/hours/exceptions", authorizeStore("OWNER", "ADMIN"), validateZod(storeExceptionSchema), StoreController.addException);
 router.delete("/:storeUuid/hours/exceptions/:exceptionUuid", authorizeStore("OWNER", "ADMIN"), StoreController.removeException);
  
 export default router;

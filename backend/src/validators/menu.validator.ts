@@ -55,8 +55,8 @@ export const createProductSchema = z.object({
     isActive: z.boolean().default(true),
     isFeatured: z.boolean().default(false),
     tags: z.array(z.string().min(1)).optional(),
-    calories: count.optional(),
-    preparationTime: count.optional(),
+    calories: count.nullish(),
+    preparationTime: count.nullish(),
 });
 
 export const updateProductSchema = z.object({
@@ -74,8 +74,8 @@ export const updateProductSchema = z.object({
     isAvailable: z.boolean().optional(),
     isFeatured: z.boolean().optional(),
     tags: z.array(z.string().min(1)).optional(),
-    calories: count.optional(),
-    preparationTime: count.optional(),
+    calories: count.nullish(),
+    preparationTime: count.nullish(),
     order: count.optional(),
 });
 

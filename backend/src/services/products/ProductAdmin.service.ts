@@ -43,8 +43,8 @@ export class ProductAdminService {
         isActive?: boolean;
         isFeatured?: boolean;
         tags?: string[];
-        calories?: number;
-        preparationTime?: number;
+        calories?: number | null;
+        preparationTime?: number | null;
         triggeredBy: string;
     }) {
         // A new product has no InventoryItem yet

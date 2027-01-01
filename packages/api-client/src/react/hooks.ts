@@ -1,6 +1,7 @@
 import type { z } from "zod";
-import { auth, invitations, staff, stores, tenants } from "../endpoints/index.ts";
-import { myKeys } from "./keys.ts";
+import { auth, invitations, menu, plans, staff, stores, subscriptions, tenants, terminals } from "../endpoints/index.ts";
+import { ApiError } from "../http/errors.ts";
+import { myKeys, publicKeys } from "./keys.ts";
 import { useMyMutation, useMyQuery, useTenantMutation, useTenantQuery } from "./provider.ts";
 
 type Body<D extends { body: z.ZodType }> = z.input<D["body"]>;
@@ -13,6 +14,8 @@ export const useDevices = () => useMyQuery(myKeys.devices, (api, signal) => api.
 
 export const useRevokeSession = () =>
     useMyMutation((api, sessionUuid: string) => api.request(auth.revokeSession, { params: { sessionUuid } }), myKeys.sessions);
+export const useSetPassword = () =>
+    useMyMutation((api, body: Body<typeof auth.setPassword>) => api.request(auth.setPassword, { body }));
 // Ends that device's sessions too
 export const useRevokeDevice = () =>
     useMyMutation((api, deviceUuid: string) => api.request(auth.revokeDevice, { params: { deviceUuid } }), myKeys.all);
@@ -23,20 +26,21 @@ export const useAcceptInvitation = () =>
 
 // ── Stores ──
 
-// Tenant-level roles only; the others find theirs in useStaffProfile
+// Tenant-level roles only; everyone finds their own stores in useMe
 export const useStores = (options?: { enabled?: boolean }) =>
     useTenantQuery((keys) => keys.storeList, (api, signal) => api.request(stores.list, { signal }), options);
 export const useStore = (storeUuid: string) =>
     useTenantQuery((keys) => keys.storeDetail(storeUuid), (api, signal) => api.request(stores.get, { params: { storeUuid }, signal }));
-export const useStoreHours = (storeUuid: string) =>
-    useTenantQuery((keys) => keys.storeHours(storeUuid), (api, signal) => api.request(stores.hours, { params: { storeUuid }, signal }));
+export const useStoreHours = (storeUuid: string, options?: { enabled?: boolean }) =>
+    useTenantQuery((keys) => keys.storeHours(storeUuid), (api, signal) => api.request(stores.hours, { params: { storeUuid }, signal }), options);
 export const useStoreExceptions = (storeUuid: string) =>
     useTenantQuery((keys) => keys.storeExceptions(storeUuid), (api, signal) => api.request(stores.exceptions, { params: { storeUuid }, signal }));
 
+// The account lists stores by name and timezone, so these two change it too
 export const useCreateStore = () =>
-    useTenantMutation((api, body: Body<typeof stores.create>) => api.request(stores.create, { body }), (keys) => keys.stores);
+    useTenantMutation((api, body: Body<typeof stores.create>) => api.request(stores.create, { body }), (keys) => keys.stores, myKeys.account);
 export const useUpdateStore = (storeUuid: string) =>
-    useTenantMutation((api, body: Body<typeof stores.update>) => api.request(stores.update, { params: { storeUuid }, body }), (keys) => keys.stores);
+    useTenantMutation((api, body: Body<typeof stores.update>) => api.request(stores.update, { params: { storeUuid }, body }), (keys) => keys.stores, myKeys.account);
 export const useSetStorePricing = (storeUuid: string) =>
     useTenantMutation((api, body: Body<typeof stores.setPricing>) => api.request(stores.setPricing, { params: { storeUuid }, body }), (keys) => keys.stores);
 export const useDeactivateStore = (storeUuid: string) =>
@@ -51,6 +55,39 @@ export const useAddStoreException = (storeUuid: string) =>
 export const useRemoveStoreException = (storeUuid: string) =>
     useTenantMutation((api, exceptionUuid: string) => api.request(stores.removeException, { params: { storeUuid, exceptionUuid } }), (keys) => keys.store(storeUuid));
 
+// A new store's rates are 0, which may or may not be meant. Saving them, 0
+// included, leaves an entry in the audit log; nothing else tells. Only the
+// latest entries are looked at, so in time a store that charges nothing looks
+// unconfirmed again: good enough for one being set up.
+export const useStorePricingConfirmed = (storeUuid: string, options?: { enabled?: boolean }) =>
+    useTenantQuery((keys) => keys.pricingConfirmed(storeUuid), async (api, signal) => {
+        const { taxRate, serviceChargeRate } = await api.request(stores.get, { params: { storeUuid }, signal });
+        if (taxRate > 0 || serviceChargeRate > 0) return true;
+        const entries = await api.request(tenants.auditLog, { query: { limit: 200 }, signal });
+        return entries.some((entry) => entry.action === "STORE_PRICING_UPDATED" && entry.storeUuid === storeUuid);
+    }, options);
+export const useTerminals = (storeUuid: string, options?: { enabled?: boolean }) =>
+    useTenantQuery((keys) => keys.terminals(storeUuid), (api, signal) => api.request(terminals.list, { query: { storeUuid }, signal }), options);
+
+// ── Menu ──
+
+export const useCategories = (storeUuid: string, options?: { enabled?: boolean }) =>
+    useTenantQuery((keys) => keys.categories(storeUuid), (api, signal) => api.request(menu.categories, { params: { storeUuid }, signal }), options);
+export const useOptionGroups = (storeUuid: string, options?: { enabled?: boolean }) =>
+    useTenantQuery((keys) => keys.optionGroups(storeUuid), (api, signal) => api.request(menu.optionGroups, { params: { storeUuid }, signal }), options);
+
+// ── Plan ──
+
+export const usePlans = () => useMyQuery(publicKeys.plans, (api, signal) => api.request(plans.list, { query: { isPublic: true }, signal }));
+// Null: none in force
+export const useSubscription = (options?: { enabled?: boolean }) =>
+    useTenantQuery((keys) => keys.subscription, (api, signal) => api.request(subscriptions.current, { signal }).catch((error: unknown) => {
+        if (error instanceof ApiError && error.code === "NO_SUBSCRIPTION") return null;
+        throw error;
+    }), options);
+export const useSubscribe = () =>
+    useTenantMutation((api, planUuid: string) => api.request(subscriptions.create, { body: { planUuid, interval: "MONTHLY" } }), (keys) => keys.subscription);
+
 // ── People ──
 
 export const useStaffProfile = (userUuid: string | undefined) =>
@@ -59,7 +96,10 @@ export const useStaffProfile = (userUuid: string | undefined) =>
         (api, signal) => api.request(staff.profile, { params: { userUuid: userUuid ?? "" }, signal }),
         { enabled: userUuid !== undefined },
     );
-export const useInvitations = () => useTenantQuery((keys) => keys.invitations, (api, signal) => api.request(invitations.list, { signal }));
+export const useInvitations = (options?: { enabled?: boolean }) =>
+    useTenantQuery((keys) => keys.invitations, (api, signal) => api.request(invitations.list, { signal }), options);
+export const useMembers = (options?: { enabled?: boolean }) =>
+    useTenantQuery((keys) => keys.members, (api, signal) => api.request(tenants.members, { signal }), options);
 export const useInvite = () =>
     useTenantMutation((api, body: Body<typeof invitations.invite>) => api.request(invitations.invite, { body }), (keys) => keys.invitations);
 export const useRevokeInvitation = () =>

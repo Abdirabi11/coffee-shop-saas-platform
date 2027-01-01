@@ -36,7 +36,7 @@ export const moduleMutex: Exclusive = (work) => {
 const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 // For timing and display only: nothing here checks the signature
-export function readClaims(token: string): { exp?: number; userUuid?: string } {
+export function readClaims(token: string): { exp?: number; userUuid?: string; tenantUuid?: string } {
     let bits = 0;
     let value = 0;
     let json = "";
@@ -45,8 +45,8 @@ export function readClaims(token: string): { exp?: number; userUuid?: string } {
         if ((bits += 6) >= 8) json += String.fromCharCode((value >> (bits -= 8)) & 0xff);
     }
     try {
-        const { exp, userUuid } = JSON.parse(json);
-        return { ...(typeof exp === "number" && { exp }), ...(typeof userUuid === "string" && { userUuid }) };
+        const { exp, userUuid, tenantUuid } = JSON.parse(json);
+        return { ...(typeof exp === "number" && { exp }), ...(typeof userUuid === "string" && { userUuid }), ...(typeof tenantUuid === "string" && { tenantUuid }) };
     } catch {
         return {};
     }
@@ -54,7 +54,7 @@ export function readClaims(token: string): { exp?: number; userUuid?: string } {
 
 // The refresh token itself was turned down. Anything else (no network, 429,
 // 5xx, a proxy's page) says nothing about it, so nobody is signed out.
-const isRefused = (error: unknown) =>
+export const isRefused = (error: unknown) =>
     error instanceof ApiError && [400, 401, 403].includes(error.status) && error.code !== UPSTREAM_ERROR;
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));

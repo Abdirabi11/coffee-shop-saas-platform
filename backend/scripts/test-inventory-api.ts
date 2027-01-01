@@ -1,7 +1,9 @@
 // LOCAL INVENTORY API AND IMAGE UPLOAD CHECKS
 // Tracks a product, sells it down and corrects its stock over HTTP, checks
 // who may do what, then that menu images can only come from the caller's own
-// Cloudinary folder. Mounts the real routers in a throwaway Express app.
+// Cloudinary folder, and that the menu editor's list is complete while hidden
+// products stay out of the public one. Mounts the real routers in a throwaway
+// Express app.
 // Nothing is sent to Cloudinary: signatures are recomputed here by its
 // documented algorithm. Every run creates its own users and tenants (left
 // behind, tagged with the run id).
@@ -317,6 +319,39 @@ async function main() {
         const kept2 = must("an older URL survives another edit", await productPatch({ name: "Latte 2" }), 200);
         check("  ...and is still returned", kept2.product.imageUrl, "https://example.com/old.jpg");
         must("null clears it", await productPatch({ imageUrl: null }), 200);
+
+        console.log("\nThe menu editor's list, and what is hidden");
+        const schedule = { availableDays: ["MONDAY"], timeSlots: [{ start: "11:00", end: "14:00" }], availableFrom: "2026-01-01T00:00:00.000Z", availableUntil: null };
+        must("schedule", await call("PUT", `/admin/menu/products/${latte}/availability`, alpha.owner, schedule), 200);
+        must("details", await productPatch({ sku: "LATTE-1", calories: 120, preparationTime: 4, isActive: false }), 200);
+        const group = must("option group", await call("POST", "/admin/menu/option-groups", alpha.owner, { storeUuid: one, name: "Size" }), 201).optionGroup.uuid as string;
+        must("linked", await call("POST", `/admin/menu/products/${latte}/option-groups/${group}`, alpha.owner), 201);
+        const menuOf = (who: Session | undefined, storeUuid = one) => call("GET", `/admin/menu/categories/${storeUuid}`, who);
+        const listed = async (productUuid: string) => must("list", await menuOf(alpha.owner), 200)
+            .categories.flatMap((c: any) => c.products).find((p: any) => p.uuid === productUuid);
+        const { uuid: _uuid, updatedAt, order: _order, ...shown } = await listed(latte);
+        check("a hidden product, in full", isDeepStrictEqual(shown, {
+            name: "Latte 2", description: null, imageUrl: null, sku: "LATTE-1", basePrice: 350, tags: [], calories: 120, preparationTime: 4,
+            isActive: false, isAvailable: true, isFeatured: false, trackInventory: true, ...schedule, optionGroups: [{ optionGroupUuid: group }],
+        }) && !Number.isNaN(Date.parse(updatedAt)) ? "ok" : JSON.stringify(shown), "ok");
+        check("no token, another tenant's store", [(await menuOf(undefined)).status, (await menuOf(beta.owner)).status].join(), "401,404");
+
+        must("calories and preparation time cleared", await productPatch({ calories: null, preparationTime: null }), 200);
+        const cleared = await listed(latte);
+        check("  ...both are null", `${cleared.calories} ${cleared.preparationTime}`, "null null");
+        check("  ...a negative is still refused", outcome(await productPatch({ calories: -1 })), "400 VALIDATION_ERROR");
+
+        check("a SKU that is taken", outcome(await call("PATCH", `/admin/menu/products/${mocha}`, alpha.owner, { sku: "LATTE-1" })), "400 DUPLICATE_PRODUCT");
+        const other = must("second category", await call("POST", "/admin/menu/categories", alpha.owner, { storeUuid: one, name: "Tea" }), 201).category.uuid as string;
+        check("a category name that is taken", outcome(await call("PATCH", `/admin/menu/categories/${other}`, alpha.owner, { name: "Beans" })), "400 DUPLICATE_CATEGORY");
+
+        const inPublic = async (productUuid: string) =>
+            outcome(await call("GET", `/menu/products/${productUuid}?storeUuid=${one}`, undefined, undefined, { "x-tenant-uuid": alpha.tenantUuid }));
+        check("public: a hidden product", await inPublic(latte), "404 PRODUCT_NOT_FOUND");
+        must("sold out", await call("PATCH", `/admin/menu/products/${mocha}`, alpha.owner, { isAvailable: false }), 200);
+        check("public: one that is only sold out", await inPublic(mocha), "200");
+        must("category hidden", await call("PATCH", `/admin/menu/categories/${category}`, alpha.owner, { isActive: false }), 200);
+        check("public: one in a hidden category", await inPublic(mocha), "404 PRODUCT_NOT_FOUND");
 
     } finally {
         server.close();
