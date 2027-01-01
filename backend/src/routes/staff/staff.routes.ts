@@ -70,9 +70,11 @@ router.delete(
   StaffManagementController.revokeStoreAccess
 );
  
+// ADMIN covers owners and tenant admins, MANAGER covers STORE_MANAGER. The
+// handler also wants them to outrank the person.
 router.post(
   "/:userUuid/reset-pin",
-  checkStoreRole(["STORE_MANAGER", "SHIFT_SUPERVISOR"]),
+  checkStoreRole(["SHIFT_SUPERVISOR", "MANAGER", "ADMIN"]),
   StaffManagementController.resetPin
 );
  
@@ -231,7 +233,7 @@ router.post("/offline/sync-orders", SyncController.syncOrders);
  
 router.get(
   "/approvals/pending/:storeUuid",
-  checkStoreRole(["STORE_MANAGER", "SHIFT_SUPERVISOR"]),
+  checkStoreRole(["SHIFT_SUPERVISOR", "MANAGER", "ADMIN"]),
   ApprovalRequestController.getPendingRequests
 );
  

@@ -87,6 +87,8 @@ async function main() {
     const manager = await join(t, "Manager", s1, "MANAGER");
     const cashier = await join(t, "Cashier", s1, "CASHIER");
     const supervisor = await join(t, "Supervisor", s1, "SHIFT_SUPERVISOR");
+    const storeManager = await join(t, "Storemanager", s1, "STORE_MANAGER");
+    const storeAdmin = await join(t, "Storeadmin", s1, "ADMIN");
     const regional = await join(t, "Regional", undefined, undefined, "REGIONAL_MANAGER");
 
     const app = express();
@@ -150,8 +152,19 @@ async function main() {
         check("without a phone number", `${noPhone.outcome} ${noPhone.error.details?.[0]?.field}`, "400 VALIDATION_ERROR phoneNumber");
         check("a PIN with letters", (await call(manager, "POST", "/staff", { ...hire, pin: "12ab" })).outcome, "400 VALIDATION_ERROR");
 
-        check("a PIN is set for the cashier", (await call(supervisor, "POST", `/staff/${cashier.user.uuid}/reset-pin`, { storeUuid: s1, newPin: "7531" })).outcome, "200");
+        const resetPin = (who: Who | null, target: Who, newPin = "7531") => call(who, "POST", `/staff/${target.user.uuid}/reset-pin`, { storeUuid: s1, newPin });
+        check("a PIN is set for the cashier", (await resetPin(supervisor, cashier)).outcome, "200");
         check("a PIN set later shows at once", (await find(cashier.user.uuid)).hasPin, true);
+        check("  ...also by a manager", (await resetPin(manager, cashier)).outcome, "200");
+        check("  ...a store admin", (await resetPin(storeAdmin, cashier)).outcome, "200");
+        check("  ...a store manager", (await resetPin(storeManager, cashier)).outcome, "200");
+        check("  ...and the owner", (await resetPin(a.owner, cashier)).outcome, "200");
+        check("  ...who can set a manager's", (await resetPin(a.owner, manager)).outcome, "200");
+        check("a manager can't set a store manager's", (await resetPin(manager, storeManager)).outcome, "403 TARGET_ROLE_TOO_HIGH");
+        check("  ...the owner's", (await resetPin(manager, a.owner)).outcome, "403 TARGET_ROLE_TOO_HIGH");
+        check("  ...nor, here, their own", (await resetPin(manager, manager)).outcome, "403 CANNOT_MODIFY_SELF");
+        check("a supervisor can't set a manager's", (await resetPin(supervisor, manager)).outcome, "403 TARGET_ROLE_TOO_HIGH");
+        await negatives("set a PIN", "POST", `/staff/${supervisor.user.uuid}/reset-pin`, { storeUuid: s1, newPin: "7531" });
         await call(manager, "DELETE", `/staff/${hireUuid}/store-access/${s1}`);
         check("removed: gone at once", flags(await find(hireUuid)), "not listed");
         check("  ...and inactive when asked for", (await find(hireUuid, "?includeInactive=true"))?.isActive, false);
@@ -249,6 +262,13 @@ async function main() {
             const e = await prisma.timeEntry.findUniqueOrThrow({ where: { uuid } });
             return `${e.requiresApproval ? "waiting" : "approved"} by ${e.approvedBy === manager.user.uuid ? "the manager" : e.approvedBy}`;
         };
+        const INBOX = `/staff/approvals/pending/${s1}`;
+        const waitingFor = await request(hireUuid, { offlineTimestamp: "2026-02-02T22:00:00Z" });
+        for (const [role, who] of Object.entries({ supervisor, manager, "store manager": storeManager, "store admin": storeAdmin, owner: a.owner })) {
+            const inbox = await call(who, "GET", INBOX);
+            check(`the inbox, for the ${role}`, `${inbox.outcome} ${inbox.requests?.some((r: { uuid: string }) => r.uuid === waitingFor.uuid)}`, "200 true");
+        }
+        await negatives("open the inbox", "GET", INBOX);
         const turnedDown = await request(hireUuid, { timeEntryUuid: missed.uuid });
         check("rejecting a missed clock-out", `${(await respond(manager, turnedDown.uuid, "reject")).outcome} ${await hours(missed.uuid)}`, "200 waiting by null");
         const accepted = await request(hireUuid, { timeEntryUuid: missed.uuid });
