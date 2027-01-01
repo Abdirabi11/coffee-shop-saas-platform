@@ -144,6 +144,7 @@ export function Shell() {
                         </>
                     )}
                     {store && <NavLink to={`/s/${store.uuid}/staff`} className={navLink}>Staff</NavLink>}
+                    {store && <NavLink to={`/s/${store.uuid}/shifts`} className={navLink}>Shifts</NavLink>}
                     {store && <NavLink to={`/s/${store.uuid}/approvals`} className={navLink}>Approvals</NavLink>}
                     {store && canManageStore(membership, store.uuid) && <NavLink to={`/s/${store.uuid}/tills`} className={navLink}>Tills</NavLink>}
                 </nav>

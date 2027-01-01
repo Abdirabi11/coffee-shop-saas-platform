@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatInStoreTz, isAvailableNow, storeDay, storeDayOf } from "./storeTime.ts";
+import { formatInStoreTz, isAvailableNow, storeClock, storeDay, storeDayOf, storeInstant } from "./storeTime.ts";
 
 const MOGADISHU = "Africa/Mogadishu"; // +03:00, no clock changes
 const ISTANBUL = "Europe/Istanbul"; // +03:00, no clock changes since 2016
@@ -9,6 +9,22 @@ const day = (instant: string, tz: string) => {
     const { date, start, end } = storeDay(instant, tz);
     return [date, start.toISOString(), end.toISOString(), (end.getTime() - start.getTime()) / 3_600_000];
 };
+
+describe("storeInstant", () => {
+    const at = (date: string, time: string, tz = NEW_YORK) => storeInstant(date, time, tz)?.toISOString();
+    it("follows the store's clock across a change", () => {
+        expect([at("2026-03-07", "08:00"), at("2026-03-08", "08:00")]).toEqual(["2026-03-07T13:00:00.000Z", "2026-03-08T12:00:00.000Z"]);
+        expect([at("2026-10-31", "08:00"), at("2026-11-01", "08:00")]).toEqual(["2026-10-31T12:00:00.000Z", "2026-11-01T13:00:00.000Z"]);
+        expect(at("2026-06-30", "00:00", MOGADISHU)).toBe("2026-06-29T21:00:00.000Z");
+    });
+    it("has none for a skipped time, and the first of a repeated one", () => {
+        expect([at("2026-03-08", "01:59"), at("2026-03-08", "02:30"), at("2026-03-08", "03:00")]).toEqual(["2026-03-08T06:59:00.000Z", undefined, "2026-03-08T07:00:00.000Z"]);
+        expect(at("2026-11-01", "01:30")).toBe("2026-11-01T05:30:00.000Z");
+    });
+    it("is undone by storeClock", () => {
+        for (const time of ["00:00", "03:00", "23:30"]) expect(storeClock(storeInstant("2026-03-08", time, NEW_YORK)!, NEW_YORK)).toEqual({ date: "2026-03-08", time });
+    });
+});
 
 describe("storeDay", () => {
     it.each([MOGADISHU, ISTANBUL])("%s: the day changes at 21:00 UTC", (tz) => {

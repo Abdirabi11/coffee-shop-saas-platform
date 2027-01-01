@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { approvals, auth, invitations, menu, plans, staff, stores, subscriptions, tenants, terminals } from "../endpoints/index.ts";
+import { approvals, auth, invitations, menu, plans, shifts, staff, stores, subscriptions, tenants, terminals } from "../endpoints/index.ts";
 import { ApiError } from "../http/errors.ts";
 import { myKeys, publicKeys } from "./keys.ts";
 import { useMyMutation, useMyQuery, useTenantMutation, useTenantQuery, useUncachedTenantAction } from "./provider.ts";
@@ -71,6 +71,30 @@ export const useTerminals = (storeUuid: string, options?: { enabled?: boolean })
 
 export const useRevokeTerminal = (storeUuid: string) =>
     useTenantMutation((api, terminalUuid: string) => api.request(terminals.revoke, { params: { terminalUuid } }), (keys) => keys.terminals(storeUuid));
+
+// ── Shifts ──
+
+// By the day they start on at the store; one list for each of `dates`
+export const useShifts = (storeUuid: string, dates: string[]) =>
+    useTenantQuery((keys) => keys.shiftDays(storeUuid, dates), (api, signal) =>
+        Promise.all(dates.map((date) => api.request(shifts.onDay, { params: { storeUuid }, query: { date }, signal }))));
+export const useShiftCoverage = (storeUuid: string, dates: string[]) =>
+    useTenantQuery((keys) => keys.shiftCoverage(storeUuid, dates), (api, signal) =>
+        Promise.all(dates.map((date) => api.request(shifts.coverage, { params: { storeUuid }, query: { date }, signal }))));
+type NewShift = Omit<Body<typeof shifts.create>, "storeUuid">;
+export const useCreateShift = (storeUuid: string) =>
+    useTenantMutation((api, shift: NewShift) => api.request(shifts.create, { body: { storeUuid, ...shift } }), (keys) => keys.shifts(storeUuid));
+// One after the other; gives the error of each, undefined for those made
+export const useCreateShifts = (storeUuid: string) =>
+    useTenantMutation(async (api, all: NewShift[]) => {
+        const errors: unknown[] = [];
+        for (const shift of all) errors.push(await api.request(shifts.create, { body: { storeUuid, ...shift } }).then(() => undefined, (error: unknown) => error));
+        return errors;
+    }, (keys) => keys.shifts(storeUuid));
+export const useUpdateShift = (storeUuid: string, shiftUuid: string) =>
+    useTenantMutation((api, body: Body<typeof shifts.update>) => api.request(shifts.update, { params: { shiftUuid }, body }), (keys) => keys.shifts(storeUuid));
+export const useCancelShift = (storeUuid: string, shiftUuid: string) =>
+    useTenantMutation<void, void>((api) => api.request(shifts.cancel, { params: { shiftUuid } }), (keys) => keys.shifts(storeUuid));
 
 // ── Waiting for somebody's approval ──
 

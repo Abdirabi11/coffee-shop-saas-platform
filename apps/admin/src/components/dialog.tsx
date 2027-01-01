@@ -4,13 +4,14 @@ import { Button } from "@/components/ui/button";
 
 // A button and the dialog it opens. The content starts afresh each time. While
 // `locked`, closing takes its own button: a stray key or click doesn't do it.
-export function Dialog({ trigger, title, open, locked = false, onOpenChange, children }: {
-    trigger: string; title: string; open: boolean; locked?: boolean; onOpenChange: (open: boolean) => void; children: ReactNode;
+// `label` is for a trigger that says too little on its own, like "+".
+export function Dialog({ trigger, label, triggerClass, title, open, locked = false, onOpenChange, children }: {
+    trigger: ReactNode; label?: string; triggerClass?: string; title: string; open: boolean; locked?: boolean; onOpenChange: (open: boolean) => void; children: ReactNode;
 }) {
     const hold = (event: Event) => { if (locked) event.preventDefault(); };
     return (
         <Radix.Root open={open} onOpenChange={onOpenChange}>
-            <Radix.Trigger asChild><Button variant="outline">{trigger}</Button></Radix.Trigger>
+            <Radix.Trigger asChild><Button variant="outline" aria-label={label} className={triggerClass}>{trigger}</Button></Radix.Trigger>
             <Radix.Portal>
                 <Radix.Overlay className="fixed inset-0 z-20 bg-black/40" />
                 <Radix.Content

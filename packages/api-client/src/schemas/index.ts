@@ -5,5 +5,6 @@ export * from "./common.ts";
 export * from "./menu.ts";
 export * from "./order.ts";
 export * from "./realtime.ts";
+export * from "./shifts.ts";
 export * from "./store.ts";
 export * from "./tenant.ts";

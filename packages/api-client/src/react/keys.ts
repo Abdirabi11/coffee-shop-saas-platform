@@ -29,6 +29,9 @@ export const tenantKeys = (tenantUuid: string) => {
         refunds: (storeUuid: string, filters: object) => [...all, "stores", storeUuid, "orders", "refunds", filters] as const,
         openDrawers: (storeUuid: string) => [...all, "stores", storeUuid, "orders", "open-drawers"] as const,
         terminals: (storeUuid: string) => [...all, "stores", storeUuid, "terminals"] as const,
+        shifts: (storeUuid: string) => [...all, "stores", storeUuid, "shifts"] as const, // also everything below
+        shiftDays: (storeUuid: string, dates: string[]) => [...all, "stores", storeUuid, "shifts", "days", dates] as const,
+        shiftCoverage: (storeUuid: string, dates: string[]) => [...all, "stores", storeUuid, "shifts", "coverage", dates] as const,
         approvals: (storeUuid: string) => [...all, "stores", storeUuid, "approvals"] as const,
         subscription: [...all, "subscription"] as const,
         invitations: [...all, "invitations"] as const,
