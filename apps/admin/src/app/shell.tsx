@@ -1,4 +1,5 @@
-import { useApi, useTenantUuid } from "@coffee-shop/api-client/react";
+import { useApi, useRealtime, useRealtimeStatus, useTenantUuid } from "@coffee-shop/api-client/react";
+import { rooms } from "@coffee-shop/api-client/realtime";
 import { Link, Navigate, NavLink, Outlet, useMatch, useNavigate } from "react-router";
 import { Menu, MenuItem } from "@/components/menu";
 import { Page } from "@/components/page";
@@ -62,6 +63,24 @@ function Suspended({ name }: { name: string }) {
     );
 }
 
+// Quiet while it connects: only a page that was live can fall behind
+function LiveStatus() {
+    const status = useRealtimeStatus();
+    return (
+        <span role="status" className="text-sm text-muted-foreground">
+            {status === "reconnecting" && "Reconnecting to live updates…"}
+            {(status === "offline" || status === "unauthorized") && "Live updates are off. Reload to see the latest."}
+        </span>
+    );
+}
+
+// A component of its own, so that it lives only while the shell is on screen
+function Live({ tenantUuid, storeUuid }: { tenantUuid: string | null; storeUuid: string | undefined }) {
+    useRealtime(tenantUuid && rooms.tenant(tenantUuid));
+    useRealtime(storeUuid ? rooms.store(storeUuid) : null);
+    return tenantUuid || storeUuid ? <LiveStatus /> : null;
+}
+
 const navLink = "rounded-md px-3 py-2 text-sm hover:bg-muted aria-[current=page]:bg-muted aria-[current=page]:font-semibold";
 
 // Everything about one business
@@ -102,6 +121,7 @@ export function Shell() {
                         ))}
                     </Menu>
                 )}
+                <Live tenantUuid={tenantWide ? tenant.uuid : null} storeUuid={store?.uuid} />
                 <div className="ml-auto">
                     <Menu label="Your account" trigger={account.firstName || account.email || account.phoneNumber}>
                         {ACCOUNT_PAGES.map(({ path, name }) => <MenuItem key={path} onSelect={() => void navigate(path)}>{name}</MenuItem>)}

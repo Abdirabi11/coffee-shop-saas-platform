@@ -16,7 +16,7 @@ export function AdminProvider({ api, children }: { api: AdminApi; children: Reac
     return (
         <AdminContext value={api}>
             <QueryClientProvider client={api.queries}>
-                <ApiProvider client={api.client} tenant={api.tenant}>{children}</ApiProvider>
+                <ApiProvider client={api.client} tenant={api.tenant} realtime={api.realtime}>{children}</ApiProvider>
             </QueryClientProvider>
         </AdminContext>
     );

@@ -1,5 +1,6 @@
 // The real client and routes on a server made of canned answers
 import { act, cleanup, render, screen } from "@testing-library/react";
+import type { Realtime, RealtimeStatus } from "@coffee-shop/api-client/realtime";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, vi } from "vitest";
@@ -30,7 +31,26 @@ const noSession = failed(400, "REFRESH_TOKEN_REQUIRED");
 export function open(path: string, answers: Record<string, Answer | Answer[] | "down">) {
     const calls: Array<{ path: string; body: unknown; tenant: string | undefined }> = [];
     const all: typeof answers = { [ROTATE]: noSession, [ME]: account(), ...answers };
-    const api = createAdminApi({ fetch: async (url, { body, headers }) => {
+    // What the socket was told, and the means to be the server
+    const live = { rooms: [] as string[], log: [] as string[], resync: () => {}, set: (() => {}) as (next: RealtimeStatus) => void };
+    let status: RealtimeStatus = "live";
+    const changed = new Set<() => void>();
+    const realtime: Realtime = {
+        join: (room, onResync) => {
+            live.rooms.push(room);
+            live.log.push(`join ${room}`);
+            live.resync = onResync;
+            return () => {
+                live.rooms = live.rooms.filter((other) => other !== room);
+                live.log.push(`leave ${room}`);
+            };
+        },
+        on: () => () => {},
+        close: () => void live.log.push("close"),
+        status: { get: () => status, subscribe: (listener) => { changed.add(listener); return () => void changed.delete(listener); } },
+    };
+    live.set = (next) => act(() => { status = next; changed.forEach((listener) => listener()); });
+    const api = createAdminApi({ realtime, fetch: async (url, { body, headers }) => {
         calls.push({ path: url, body: body && JSON.parse(body), tenant: headers["x-tenant-uuid"] });
         const answer = all[url];
         if (!answer || answer === "down") throw new TypeError("no connection");
@@ -41,7 +61,7 @@ export function open(path: string, answers: Record<string, Answer | Answer[] | "
     const router = createMemoryRouter([...routes, { path: "/orders", element: <h1>Orders</h1> }], { initialEntries: [path] });
     render(<AdminProvider api={api}><RouterProvider router={router} /></AdminProvider>);
     const sent = (to: string) => calls.filter((call) => call.path === to).map((call) => call.body);
-    return { api, router, calls, sent, type: userEvent.setup() };
+    return { live, api, router, calls, sent, type: userEvent.setup() };
 }
 export const heading = (name: string) => screen.findByRole("heading", { name });
 export const press = (name: string) => screen.getByRole("button", { name });

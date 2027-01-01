@@ -1,5 +1,6 @@
 import { ApiError, AUTH_CHANNEL, createApiClient, type FetchLike, type LocksLike, webAuth } from "@coffee-shop/api-client";
 import { createTenantSelection, myKeys } from "@coffee-shop/api-client/react";
+import { createRealtime, type Realtime } from "@coffee-shop/api-client/realtime";
 import { MutationCache, QueryCache, QueryClient } from "@tanstack/react-query";
 import { deviceId, store } from "@/lib/storage";
 
@@ -11,8 +12,8 @@ import { deviceId, store } from "@/lib/storage";
 // superseded   another tab went on to another business
 export type SessionStatus = "starting" | "signed-in" | "signed-out" | "left" | "unreachable" | "superseded";
 
-// Everything that lives as long as the page. `fetch` is for tests.
-export function createAdminApi({ fetch }: { fetch?: FetchLike } = {}) {
+// Everything that lives as long as the page. The options are for tests.
+export function createAdminApi({ fetch, realtime: given }: { fetch?: FetchLike; realtime?: Realtime } = {}) {
     let status: SessionStatus = "starting";
     let leaving = false;
     const listeners = new Set<() => void>();
@@ -38,7 +39,9 @@ export function createAdminApi({ fetch }: { fetch?: FetchLike } = {}) {
         locks: navigator.locks as LocksLike | undefined,
         channel: new BroadcastChannel(AUTH_CHANNEL),
         onTenantChanged: (chosen) => {
-            if (tenant.get() && tenant.get() !== chosen) setStatus("superseded");
+            if (!tenant.get() || tenant.get() === chosen) return;
+            realtime.close();
+            setStatus("superseded");
         },
         log: (message) => console.warn(message),
     });
@@ -50,6 +53,7 @@ export function createAdminApi({ fetch }: { fetch?: FetchLike } = {}) {
         auth,
         // Here, in another tab, or refused by the server
         onSignedOut: () => {
+            realtime.close();
             queries.clear();
             tenant.set(null);
             setStatus(leaving ? "left" : "signed-out");
@@ -57,11 +61,13 @@ export function createAdminApi({ fetch }: { fetch?: FetchLike } = {}) {
         onSchemaError: (error) => console.error(error),
         fetch,
     });
+    const realtime = given ?? createRealtime({ origin: "", getAccessToken: client.getAccessToken, refresh: client.refresh, log: (message) => console.warn(message) });
 
     return {
         client,
         queries,
         tenant,
+        realtime,
         status: {
             get: () => status,
             subscribe: (listener: () => void) => {
@@ -98,9 +104,10 @@ export function createAdminApi({ fetch }: { fetch?: FetchLike } = {}) {
             if (tenantUuid) store("cs:last-tenant", tenantUuid);
         },
         // Takes the old business off the screen before anything of the new one
-        // is asked for. The realtime socket will be closed here too (P2.3).
+        // is asked for
         async switchTenant(tenantUuid: string, goHome: () => unknown) {
             setStatus("starting");
+            realtime.close();
             await queries.cancelQueries();
             queries.clear();
             if (status !== "starting") return; // signed out meanwhile

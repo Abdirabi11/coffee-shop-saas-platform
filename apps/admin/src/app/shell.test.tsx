@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { account, failed, fromOtherTab, hasSession, heading, ME, member, open, posted, press, ROTATE } from "@/test/open-app";
 
@@ -101,5 +101,30 @@ describe("the shell", () => {
         await heading("Sign in");
         expect(router.state.location.pathname + router.state.location.search).toBe("/login");
         expect(api.tenant.get()).toBeNull();
+    });
+
+    it("listens to the business and the store on screen, and to nothing of the last ones", async () => {
+        localStorage.setItem("cs:last-tenant", "t-Leaf");
+        const { calls, live, type } = open("/", answers);
+        await heading("Overview");
+        expect(live.rooms).toEqual(["tenant:t-Leaf"]);
+        await type.click(screen.getAllByRole("link", { name: "Dock" })[0]!);
+        await screen.findByText("Dock city");
+        expect(live.rooms).toEqual(["tenant:t-Leaf", "store:s-Dock"]);
+
+        // Events may have been missed: what is on screen is fetched again
+        const before = calls.length;
+        act(() => live.resync());
+        await waitFor(() => expect(calls.slice(before).map(({ path }) => path)).toEqual(["/api/store/s-Dock"]));
+        live.set("reconnecting");
+        await screen.findByText("Reconnecting to live updates…");
+
+        live.log.length = 0;
+        await type.click(press("Business: Leaf"));
+        await type.click(await screen.findByRole("menuitem", { name: "Bean" }));
+        await screen.findByText("North city");
+        expect(live.log[0]).toBe("close");
+        expect(live.log.slice(-1)).toEqual(["join store:s-North"]); // a store manager: no tenant room
+        expect(live.rooms).toEqual(["store:s-North"]);
     });
 });

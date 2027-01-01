@@ -4,14 +4,15 @@ import { createSessionApi } from "../endpoints/session.ts";
 import type { ApiClient } from "../http/client.ts";
 import { TenantRequiredError } from "../http/errors.ts";
 import { type TenantKeys, tenantKeys } from "./keys.ts";
+import type { Realtime } from "../realtime/realtime.ts";
 import type { TenantSelection } from "./tenant.ts";
 
-type Api = { client: ApiClient; session: ReturnType<typeof createSessionApi>; tenant: TenantSelection };
+type Api = { client: ApiClient; session: ReturnType<typeof createSessionApi>; tenant: TenantSelection; realtime?: Realtime };
 const ApiContext = createContext<Api | null>(null);
 
 // Inside a QueryClientProvider
-export function ApiProvider({ client, tenant, children }: { client: ApiClient; tenant: TenantSelection; children?: ReactNode }) {
-    const api = useMemo(() => ({ client, tenant, session: createSessionApi(client) }), [client, tenant]);
+export function ApiProvider({ client, tenant, realtime, children }: { client: ApiClient; tenant: TenantSelection; realtime?: Realtime; children?: ReactNode }) {
+    const api = useMemo(() => ({ client, tenant, realtime, session: createSessionApi(client) }), [client, tenant, realtime]);
     return createElement(ApiContext.Provider, { value: api }, children);
 }
 
