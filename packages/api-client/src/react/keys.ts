@@ -30,9 +30,11 @@ export const tenantKeys = (tenantUuid: string) => {
         openDrawers: (storeUuid: string) => [...all, "stores", storeUuid, "orders", "open-drawers"] as const,
         terminals: (storeUuid: string) => [...all, "stores", storeUuid, "terminals"] as const,
         subscription: [...all, "subscription"] as const,
-        members: [...all, "members"] as const,
         invitations: [...all, "invitations"] as const,
-        staffProfile: (userUuid: string) => [...all, "staff", userUuid] as const,
+        staff: [...all, "staff"] as const, // also everything below
+        members: [...all, "staff", "members"] as const,
+        staffList: (storeUuids: string[], includeInactive: boolean) => [...all, "staff", "list", storeUuids, includeInactive] as const,
+        staffProfile: (userUuid: string) => [...all, "staff", "person", userUuid] as const,
     };
 };
 // The same for everyone

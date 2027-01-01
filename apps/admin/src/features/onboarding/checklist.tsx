@@ -34,8 +34,8 @@ export function SetupChecklist({ dismissible = true }: { dismissible?: boolean }
         { name: "Add items to your menu", done: facts.hasProduct, to: "/onboarding?step=items" },
         { name: "Set your opening hours", done: facts.hasHours, to: "/onboarding?step=hours" },
         { name: "Set your tax", done: facts.pricingConfirmed, to: "/onboarding?step=tax" },
-        // Their pages are P3.5
-        { name: "Invite your staff", done: invitations.data.length > 0 || members.data.length > 1 },
+        { name: "Invite your staff", done: invitations.data.length > 0 || members.data.length > 1, to: "/staff/add" },
+        // Its page comes with the terminals
         { name: "Register a till", done: terminals.data.some(({ revokedAt }) => !revokedAt) },
     ];
     if (dismissible && rows.every(({ done }) => done)) return null;

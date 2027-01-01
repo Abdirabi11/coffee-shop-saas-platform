@@ -42,17 +42,26 @@ const MESSAGES: Record<string, string> = {
     REFUND_NOT_PENDING_APPROVAL: "Someone else already decided on this refund.",
     REFUND_ALREADY_DECIDED: "Someone else already decided on this refund.",
     REFUND_NOT_PAYABLE: "This refund was already paid back or withdrawn. Don't pay it again.",
+    TARGET_ROLE_TOO_HIGH: "You can only change people whose role is below yours.",
+    ROLE_NOT_ASSIGNABLE: "You can only give roles below your own.",
+    CANNOT_MODIFY_SELF: "You can't change this for yourself. Ask someone above you.",
+    STORE_ACCESS_NOT_FOUND: "They don't work at this store any more.",
+    STAFF_NOT_FOUND: "This person isn't part of this business.",
+    PAY_RATE_NOT_ALLOWED: "Only the owner or a business admin can change pay.",
+    INVITATION_NOT_FOUND: "This invitation was already accepted or withdrawn.",
+    INVITE_FAILED: "The invitation couldn't be emailed. If it is listed as not accepted yet, withdraw it, then try again.",
     NO_OPEN_DRAWER: "That drawer was closed. Choose another.",
     INSUFFICIENT_DRAWER_CASH: "There isn't enough cash in that drawer. Choose another.",
     IDEMPOTENCY_IN_PROGRESS: "The first try is still being worked on. Try again in a moment.",
     MAINTENANCE_MODE: "We're doing maintenance. Try again in a few minutes.",
 };
 
+// `messages` is for a page where a code means something else.
 // requestId only with the fallback: a known message says all there is to say
-export function describeError(error: unknown): { message: string; requestId?: string } {
+export function describeError(error: unknown, messages: Record<string, string> = {}): { message: string; requestId?: string } {
     if (error instanceof NetworkError) return { message: "Can't reach the server. Check your connection and try again." };
     if (error instanceof ApiError) {
-        const message = MESSAGES[error.code];
+        const message = messages[error.code] ?? MESSAGES[error.code];
         return message ? { message } : { message: "Something went wrong. Try again.", requestId: error.requestId };
     }
     return { message: "Something went wrong. Try again." };

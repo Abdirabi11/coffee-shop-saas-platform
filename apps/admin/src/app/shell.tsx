@@ -4,7 +4,7 @@ import { Link, Navigate, NavLink, Outlet, useMatch, useNavigate } from "react-ro
 import { Menu, MenuItem } from "@/components/menu";
 import { Page } from "@/components/page";
 import { Button } from "@/components/ui/button";
-import { canManageStore, findMembership, isTenantWide, officeStores } from "./access";
+import { canManageStore, findMembership, isBusinessAdmin, isTenantWide, officeStores } from "./access";
 import { useAccount, useAdmin } from "./session";
 
 export function useMembership() {
@@ -134,6 +134,7 @@ export function Shell() {
                 {/* Later prompts add their pages here, under the same two conditions */}
                 <nav aria-label="Main" className="flex gap-1 p-3 md:w-52 md:flex-col">
                     {tenantWide && <NavLink to="/overview" className={navLink}>Overview</NavLink>}
+                    {isBusinessAdmin(membership) && <NavLink to="/staff" className={navLink}>All staff</NavLink>}
                     {store && <NavLink to={`/s/${store.uuid}`} end className={navLink}>{store.name}</NavLink>}
                     {store && <NavLink to={`/s/${store.uuid}/orders`} end className={navLink}>Live orders</NavLink>}
                     {store && canManageStore(membership, store.uuid) && (
@@ -142,6 +143,7 @@ export function Shell() {
                             <NavLink to={`/s/${store.uuid}/refunds`} className={navLink}>Refunds</NavLink>
                         </>
                     )}
+                    {store && <NavLink to={`/s/${store.uuid}/staff`} className={navLink}>Staff</NavLink>}
                 </nav>
                 <main id="content" tabIndex={-1} className="flex-1 p-6 outline-none"><Outlet /></main>
             </div>

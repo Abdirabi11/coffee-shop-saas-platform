@@ -12,6 +12,9 @@ import { BoardPage } from "@/features/orders/board-page";
 import { OrderListPage } from "@/features/orders/list-page";
 import { OrderPage } from "@/features/orders/order-page";
 import { RefundsPage } from "@/features/refunds/refunds-page";
+import { AddStaffAnywherePage, AddStaffPage } from "@/features/staff/add-page";
+import { PersonPage } from "@/features/staff/person-page";
+import { AllStaffPage, StoreStaffPage } from "@/features/staff/staff-list";
 import { SignedInOnly, SignedOutOnly, WithTenant } from "./session";
 import { Shell } from "./shell";
 
@@ -65,11 +68,16 @@ export const routes: RouteObject[] = [
                                 element: <Shell />,
                                 children: [
                                     shellPage("/overview", <OverviewPage />),
+                                    shellPage("/staff", <AllStaffPage />),
+                                    shellPage("/staff/add", <AddStaffAnywherePage />),
                                     shellPage("/s/:storeUuid", <StorePage />),
                                     shellPage("/s/:storeUuid/orders", <BoardPage />),
                                     shellPage("/s/:storeUuid/orders/:orderUuid", <OrderPage />),
                                     shellPage("/s/:storeUuid/all-orders", <OrderListPage />),
                                     shellPage("/s/:storeUuid/refunds", <RefundsPage />),
+                                    shellPage("/s/:storeUuid/staff", <StoreStaffPage />),
+                                    shellPage("/s/:storeUuid/staff/add", <AddStaffPage />),
+                                    shellPage("/s/:storeUuid/staff/:userUuid", <PersonPage />),
                                 ],
                             },
                         ],

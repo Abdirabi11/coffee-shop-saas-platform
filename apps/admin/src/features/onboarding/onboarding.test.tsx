@@ -126,11 +126,11 @@ describe("the wizard", () => {
 
 describe("afterwards", () => {
     it("the home page keeps a checklist until it is hidden", async () => {
-        const { type, router } = open("/", { ...base, [CATEGORIES]: latte, "/api/tenant/staff/invitations": ok({ data: [] }), "/api/tenant/staff": ok({ data: [{ uuid: "m", role: "TENANT_ADMIN" }] }), [`/api/pos/terminals?storeUuid=${S}`]: ok({ data: { terminals: [] } }) });
+        const { type, router } = open("/", { ...base, [CATEGORIES]: latte, "/api/tenant/staff/invitations": ok({ data: [] }), "/api/tenant/staff": ok({ data: [{ uuid: "m", userUuid: "u1", role: "TENANT_ADMIN", user: { name: "Ann", email: null, phoneNumber: "+252612345678" } }] }), [`/api/pos/terminals?storeUuid=${S}`]: ok({ data: { terminals: [] } }) });
         await heading("Overview");
         const list = within(await screen.findByRole("region", { name: "Finish setting up" }));
         expect(list.getAllByRole("listitem").map(({ textContent }) => textContent)).toEqual([
-            "✓ Add items to your menu (done)", "○ Set your opening hours (to do)", "○ Set your tax (to do)", "○ Invite your staff (coming soon)", "○ Register a till (coming soon)",
+            "✓ Add items to your menu (done)", "○ Set your opening hours (to do)", "○ Set your tax (to do)", "○ Invite your staff (to do)", "○ Register a till (coming soon)",
         ]);
         await type.click(list.getByRole("link", { name: "Set your opening hours" }));
         await heading("When are you open?");

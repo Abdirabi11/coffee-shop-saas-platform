@@ -2,7 +2,7 @@ import type { z } from "zod";
 import { auth, invitations, menu, plans, staff, stores, subscriptions, tenants, terminals } from "../endpoints/index.ts";
 import { ApiError } from "../http/errors.ts";
 import { myKeys, publicKeys } from "./keys.ts";
-import { useMyMutation, useMyQuery, useTenantMutation, useTenantQuery } from "./provider.ts";
+import { useMyMutation, useMyQuery, useTenantMutation, useTenantQuery, useUncachedTenantAction } from "./provider.ts";
 
 type Body<D extends { body: z.ZodType }> = z.input<D["body"]>;
 
@@ -96,6 +96,26 @@ export const useStaffProfile = (userUuid: string | undefined) =>
         (api, signal) => api.request(staff.profile, { params: { userUuid: userUuid ?? "" }, signal }),
         { enabled: userUuid !== undefined },
     );
+// Who works at each of the stores and who is clocked in there, kept fresh:
+// nothing is pushed when someone clocks in
+export const useStaffAt = (storeUuids: string[], includeInactive = false) =>
+    useTenantQuery((keys) => keys.staffList(storeUuids, includeInactive), (api, signal) => Promise.all(storeUuids.map(async (storeUuid) => {
+        const [people, clockedIn] = await Promise.all([
+            api.request(staff.atStore, { params: { storeUuid }, query: { includeInactive }, signal }),
+            api.request(staff.clockedIn, { params: { storeUuid }, signal }),
+        ]);
+        return { storeUuid, people, clockedIn };
+    })), { refetchInterval: 60_000 });
+export const useCreateStaff = () =>
+    useUncachedTenantAction((api, body: Body<typeof staff.create>) => api.request(staff.create, { body }), (keys) => keys.staff);
+export const useSetPin = (userUuid: string) =>
+    useUncachedTenantAction((api, body: Body<typeof staff.setPin>) => api.request(staff.setPin, { params: { userUuid }, body }), (keys) => keys.staff);
+export const useUpdateStaff = (userUuid: string) =>
+    useTenantMutation((api, body: Body<typeof staff.update>) => api.request(staff.update, { params: { userUuid }, body }), (keys) => keys.staff);
+export const useSetStoreRole = (userUuid: string, storeUuid: string) =>
+    useTenantMutation((api, body: Body<typeof staff.setRole>) => api.request(staff.setRole, { params: { userUuid, storeUuid }, body }), (keys) => keys.staff);
+export const useTerminate = (userUuid: string) =>
+    useTenantMutation((api, body: Body<typeof staff.terminate>) => api.request(staff.terminate, { params: { userUuid }, body }), (keys) => keys.staff);
 export const useInvitations = (options?: { enabled?: boolean }) =>
     useTenantQuery((keys) => keys.invitations, (api, signal) => api.request(invitations.list, { signal }), options);
 export const useMembers = (options?: { enabled?: boolean }) =>
