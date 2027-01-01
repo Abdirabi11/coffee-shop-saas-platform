@@ -36,7 +36,7 @@ export function useMyQuery<T>(queryKey: QueryKey, read: Fetcher<T>) {
 }
 
 // Something of the selected business's; waits while there is none
-export function useTenantQuery<T>(key: (keys: TenantKeys) => QueryKey, read: Fetcher<T>, { enabled = true } = {}) {
+export function useTenantQuery<T>(key: (keys: TenantKeys) => QueryKey, read: Fetcher<T>, { enabled = true, refetchInterval }: { enabled?: boolean; refetchInterval?: number | false } = {}) {
     const { client, tenant } = useApi();
     const tenantUuid = useTenantUuid();
     return useQuery({
@@ -48,6 +48,7 @@ export function useTenantQuery<T>(key: (keys: TenantKeys) => QueryKey, read: Fet
             return read(client, signal);
         },
         enabled: enabled && tenantUuid !== null,
+        refetchInterval,
         retry: false,
     });
 }

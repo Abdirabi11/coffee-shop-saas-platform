@@ -8,6 +8,10 @@ import { LoginPage } from "@/features/auth/login-page";
 import { SignupPage } from "@/features/auth/signup-page";
 import { OverviewPage, PlatformPage, SelectBusinessPage, StartPage, StorePage, UsePosPage } from "@/features/business/pages";
 import { OnboardingPage } from "@/features/onboarding/onboarding-page";
+import { BoardPage } from "@/features/orders/board-page";
+import { OrderListPage } from "@/features/orders/list-page";
+import { OrderPage } from "@/features/orders/order-page";
+import { RefundsPage } from "@/features/refunds/refunds-page";
 import { SignedInOnly, SignedOutOnly, WithTenant } from "./session";
 import { Shell } from "./shell";
 
@@ -57,7 +61,17 @@ export const routes: RouteObject[] = [
                             page("/onboarding", <OnboardingPage />),
                             page("/select-business", <SelectBusinessPage />),
                             page("/use-pos", <UsePosPage />),
-                            { element: <Shell />, children: [shellPage("/overview", <OverviewPage />), shellPage("/s/:storeUuid", <StorePage />)] },
+                            {
+                                element: <Shell />,
+                                children: [
+                                    shellPage("/overview", <OverviewPage />),
+                                    shellPage("/s/:storeUuid", <StorePage />),
+                                    shellPage("/s/:storeUuid/orders", <BoardPage />),
+                                    shellPage("/s/:storeUuid/orders/:orderUuid", <OrderPage />),
+                                    shellPage("/s/:storeUuid/all-orders", <OrderListPage />),
+                                    shellPage("/s/:storeUuid/refunds", <RefundsPage />),
+                                ],
+                            },
                         ],
                     },
                 ],

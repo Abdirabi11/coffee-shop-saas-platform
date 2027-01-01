@@ -70,6 +70,12 @@ export function storeDay(instant: Instant, tz: Zone): StoreDay {
     };
 }
 
+// The same for a calendar day at the store, YYYY-MM-DD
+export function storeDayOf(date: string, tz: Zone): StoreDay {
+    const midnight = toDate(`${date}T00:00:00Z`).getTime();
+    return { date, start: new Date(startOfDay(midnight, tz)), end: new Date(startOfDay(midnight + DAY, tz)) };
+}
+
 export function formatInStoreTz(
     instant: Instant,
     tz: Zone,

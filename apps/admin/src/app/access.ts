@@ -16,6 +16,11 @@ export const officeStores = ({ stores }: Membership) => stores.filter(({ role })
 export const canReadStore = (membership: Membership, storeUuid: string) =>
     isTenantWide(membership) || membership.stores.some(({ uuid, role }) => uuid === storeUuid && role !== "SHIFT_SUPERVISOR" && OFFICE_ROLES.includes(role));
 
+// Refunds, the order list and the like: a manager at that very store. Owners
+// and tenant admins are listed as ADMIN at each.
+export const canManageStore = ({ stores }: Membership, storeUuid: string) =>
+    stores.some(({ uuid, role }) => uuid === storeUuid && ["ADMIN", "MANAGER", "STORE_MANAGER"].includes(role));
+
 export const findMembership = ({ memberships }: Pick<Account, "memberships">, tenantUuid: string | null) =>
     memberships.find(({ tenant }) => tenant.uuid === tenantUuid);
 

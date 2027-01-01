@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatInStoreTz, isAvailableNow, storeDay } from "./storeTime.ts";
+import { formatInStoreTz, isAvailableNow, storeDay, storeDayOf } from "./storeTime.ts";
 
 const MOGADISHU = "Africa/Mogadishu"; // +03:00, no clock changes
 const ISTANBUL = "Europe/Istanbul"; // +03:00, no clock changes since 2016
@@ -35,6 +35,14 @@ describe("storeDay", () => {
     it("a day whose midnight doesn't exist starts at the change", () => {
         // Cairo goes from 00:00 to 01:00
         expect(day("2026-04-24T12:00:00Z", "Africa/Cairo")).toEqual(["2026-04-24", "2026-04-23T22:00:00.000Z", "2026-04-24T21:00:00.000Z", 23]);
+    });
+
+    it("is the same day when asked for by its date", () => {
+        for (const date of ["2026-03-08", "2026-11-01", "2026-06-30"]) {
+            const named = storeDayOf(date, NEW_YORK);
+            expect(named).toEqual(storeDay(named.start, NEW_YORK));
+            expect(named.date).toBe(date);
+        }
     });
 
     it("an unknown zone is UTC, and a bad date throws", () => {

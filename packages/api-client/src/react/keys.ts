@@ -21,6 +21,13 @@ export const tenantKeys = (tenantUuid: string) => {
         menu: (storeUuid: string) => [...all, "stores", storeUuid, "menu"] as const, // also everything below
         categories: (storeUuid: string) => [...all, "stores", storeUuid, "menu", "categories"] as const,
         optionGroups: (storeUuid: string) => [...all, "stores", storeUuid, "menu", "option-groups"] as const,
+        orders: (storeUuid: string) => [...all, "stores", storeUuid, "orders"] as const, // also everything below
+        orderBoard: (storeUuid: string) => [...all, "stores", storeUuid, "orders", "board"] as const,
+        orderList: (storeUuid: string, filters: object) => [...all, "stores", storeUuid, "orders", "list", filters] as const,
+        orderDetail: (storeUuid: string, orderUuid: string) => [...all, "stores", storeUuid, "orders", "detail", orderUuid] as const,
+        receipt: (storeUuid: string, paymentUuid: string) => [...all, "stores", storeUuid, "orders", "receipt", paymentUuid] as const,
+        refunds: (storeUuid: string, filters: object) => [...all, "stores", storeUuid, "orders", "refunds", filters] as const,
+        openDrawers: (storeUuid: string) => [...all, "stores", storeUuid, "orders", "open-drawers"] as const,
         terminals: (storeUuid: string) => [...all, "stores", storeUuid, "terminals"] as const,
         subscription: [...all, "subscription"] as const,
         members: [...all, "members"] as const,

@@ -4,7 +4,7 @@ import { Link, Navigate, NavLink, Outlet, useMatch, useNavigate } from "react-ro
 import { Menu, MenuItem } from "@/components/menu";
 import { Page } from "@/components/page";
 import { Button } from "@/components/ui/button";
-import { findMembership, isTenantWide, officeStores } from "./access";
+import { canManageStore, findMembership, isTenantWide, officeStores } from "./access";
 import { useAccount, useAdmin } from "./session";
 
 export function useMembership() {
@@ -69,7 +69,7 @@ function LiveStatus() {
     return (
         <span role="status" className="text-sm text-muted-foreground">
             {status === "reconnecting" && "Reconnecting to live updates…"}
-            {(status === "offline" || status === "unauthorized") && "Live updates are off. Reload to see the latest."}
+            {(status === "offline" || status === "unauthorized") && "Live updates are off."}
         </span>
     );
 }
@@ -135,6 +135,13 @@ export function Shell() {
                 <nav aria-label="Main" className="flex gap-1 p-3 md:w-52 md:flex-col">
                     {tenantWide && <NavLink to="/overview" className={navLink}>Overview</NavLink>}
                     {store && <NavLink to={`/s/${store.uuid}`} end className={navLink}>{store.name}</NavLink>}
+                    {store && <NavLink to={`/s/${store.uuid}/orders`} end className={navLink}>Live orders</NavLink>}
+                    {store && canManageStore(membership, store.uuid) && (
+                        <>
+                            <NavLink to={`/s/${store.uuid}/all-orders`} className={navLink}>All orders</NavLink>
+                            <NavLink to={`/s/${store.uuid}/refunds`} className={navLink}>Refunds</NavLink>
+                        </>
+                    )}
                 </nav>
                 <main id="content" tabIndex={-1} className="flex-1 p-6 outline-none"><Outlet /></main>
             </div>
