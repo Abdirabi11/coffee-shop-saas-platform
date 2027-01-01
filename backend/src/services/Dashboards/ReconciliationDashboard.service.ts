@@ -1,16 +1,29 @@
 import { PaymentProvider } from "@prisma/client";
 import dayjs from "dayjs";
+import utc from "dayjs/plugin/utc.js";
+import timezone from "dayjs/plugin/timezone.js";
 import prisma from "../../config/prisma.ts"
-import { withCache } from "../../infrastructure/cache/cache.ts"
+import { invalidateCache, withCache } from "../../infrastructure/cache/cache.ts"
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
+import { DailyReconciliationService } from "../payment/DailyReconciliation.service.ts";
+
+dayjs.extend(utc);
+dayjs.extend(timezone);
+
+// DailyReconciliation.date is the store's calendar day at 00:00 UTC, whatever
+// the server's or the store's timezone: a key, not an instant
+const dayKey = (localDate: string) => new Date(`${localDate}T00:00:00.000Z`);
+const storeToday = (tz: string | null) => dayjs().tz(DailyReconciliationService.safeTimezone(tz)).format("YYYY-MM-DD");
  
  
 export class ReconciliationDashboardService {
 
     //DAILY RECONCILIATION — per store, per day
     //Shows: orders vs payments match, cash/card breakdown, variance
-    static async getDailyReport(storeUuid: string, date: Date) {
-        const targetDate = dayjs(date).startOf("day").toDate();
+    //localDate: YYYY-MM-DD where the store is; today there when omitted
+    static async getDailyReport(storeUuid: string, localDate?: string) {
+        const store = await prisma.store.findUniqueOrThrow({ where: { uuid: storeUuid }, select: { timezone: true } });
+        const targetDate = dayKey(localDate ?? storeToday(store.timezone));
     
         const report = await prisma.dailyReconciliation.findUnique({
             where: {
@@ -23,6 +36,7 @@ export class ReconciliationDashboardService {
                 status: "NOT_AVAILABLE",
                 message: "Reconciliation report not yet generated for this date",
                 date: targetDate,
+                timezone: DailyReconciliationService.safeTimezone(store.timezone),
                 storeUuid,
             };
         };
@@ -44,56 +58,60 @@ export class ReconciliationDashboardService {
         days?: number;
     }) {
         const days = input.days ?? 30;
-        const since = dayjs().subtract(days, "day").startOf("day").toDate();
+        const since = dayjs.utc().subtract(days, "day").startOf("day").toDate();
     
-        const cacheKey = `recon:history:${input.storeUuid}:${days}d`;
-    
-        return withCache(cacheKey, 300, async () => {
-            const reports = await prisma.dailyReconciliation.findMany({
-                where: {
-                    storeUuid: input.storeUuid,
-                    date: { gte: since },
-                },
-                orderBy: { date: "desc" },
-                select: {
-                    date: true,
-                    ordersCount: true,
-                    ordersTotal: true,
-                    cashDeclared: true,
-                    cardDeclared: true,
-                    totalDeclared: true,
-                    totalVariance: true,
-                    variancePercent: true,
-                    hasVariance: true,
-                    status: true,
-                },
-            });
-        
-            // Calculate summary stats
-            const withVariance = reports.filter((r) => r.hasVariance);
-            const totalVariance = reports.reduce(
-                (sum, r) => sum + Math.abs(r.totalVariance),
-                0
-            );
-        
-            return {
-                period: { days, since },
-                reports,
-                summary: {
-                    totalDays: reports.length,
-                    daysWithVariance: withVariance.length,
-                    varianceRate:
-                        reports.length > 0
-                        ? Math.round((withVariance.length / reports.length) * 100)
-                        : 0,
-                    totalAbsoluteVariance: totalVariance,
-                    averageVariance:
-                        reports.length > 0
-                        ? Math.round(totalVariance / reports.length)
-                        : 0,
-                },
-            };
+        // Not cached: a day just closed or resolved must show as such
+        const reports = await prisma.dailyReconciliation.findMany({
+            where: {
+                storeUuid: input.storeUuid,
+                date: { gte: since },
+            },
+            orderBy: { date: "desc" },
+            select: {
+                uuid: true, // what POST /:reconciliationUuid/resolve takes
+                date: true,
+                timezone: true,
+                grossCollected: true,
+                refundsTotal: true,
+                providerFees: true,
+                netCollected: true,
+                cashVariance: true,
+                ordersCount: true,
+                ordersTotal: true,
+                cashDeclared: true,
+                cardDeclared: true,
+                totalDeclared: true,
+                totalVariance: true,
+                variancePercent: true,
+                hasVariance: true,
+                status: true,
+            },
         });
+    
+        // Calculate summary stats
+        const withVariance = reports.filter((r) => r.hasVariance);
+        const totalVariance = reports.reduce(
+            (sum, r) => sum + Math.abs(r.totalVariance),
+            0
+        );
+    
+        return {
+            period: { days, since },
+            reports,
+            summary: {
+                totalDays: reports.length,
+                daysWithVariance: withVariance.length,
+                varianceRate:
+                    reports.length > 0
+                    ? Math.round((withVariance.length / reports.length) * 100)
+                    : 0,
+                totalAbsoluteVariance: totalVariance,
+                averageVariance:
+                    reports.length > 0
+                    ? Math.round(totalVariance / reports.length)
+                    : 0,
+            },
+        };
     }
  
     //UNRESOLVED VARIANCES — stores needing attention
@@ -227,13 +245,18 @@ export class ReconciliationDashboardService {
 
     //RESOLVE VARIANCE — mark a reconciliation as reviewed
     static async resolveVariance(input: {
+        tenantUuid: string;
         reconciliationUuid: string;
         resolvedBy: string;
         resolutionNotes: string;
         resolution: "EXPLAINED" | "CORRECTED" | "ACCEPTED" | "ESCALATED";
     }) {
-        const report = await prisma.dailyReconciliation.findUnique({
-            where: { uuid: input.reconciliationUuid },
+        // Prisma ignores an undefined value: without this, the sign-off would
+        // be stored with nobody's name on it
+        if (!input.tenantUuid || !input.resolvedBy) throw new Error("RESOLVER_REQUIRED");
+
+        const report = await prisma.dailyReconciliation.findFirst({
+            where: { uuid: input.reconciliationUuid, tenantUuid: input.tenantUuid },
         });
     
         if (!report) {
@@ -241,7 +264,7 @@ export class ReconciliationDashboardService {
         }
     
         const updated = await prisma.dailyReconciliation.update({
-            where: { uuid: input.reconciliationUuid },
+            where: { uuid: input.reconciliationUuid, tenantUuid: input.tenantUuid },
             data: {
                 status: input.resolution === "ESCALATED" ? "ESCALATED" : "RESOLVED",
                 resolvedBy: input.resolvedBy,
@@ -250,6 +273,11 @@ export class ReconciliationDashboardService {
             },
         });
     
+        await Promise.all([
+            invalidateCache(`recon:unresolved:${input.tenantUuid}`),
+            invalidateCache(`recon:overview:${input.tenantUuid}`),
+        ]);
+
         logWithContext("info", "[Reconciliation] Variance resolved", {
             reconciliationUuid: input.reconciliationUuid,
             resolution: input.resolution,
@@ -265,9 +293,13 @@ export class ReconciliationDashboardService {
         const cacheKey = `recon:overview:${tenantUuid}`;
     
         return withCache(cacheKey, 120, async () => {
-            const today = dayjs().startOf("day").toDate();
-            const yesterday = dayjs().subtract(1, "day").startOf("day").toDate();
-            const last7d = dayjs().subtract(7, "day").startOf("day").toDate();
+            // Each store's own today and yesterday
+            const stores = await prisma.store.findMany({ where: { tenantUuid }, select: { uuid: true, timezone: true } });
+            const localDay = (back: number) => stores.map((store) => ({
+                storeUuid: store.uuid,
+                date: dayjs.utc(storeToday(store.timezone)).subtract(back, "day").toDate(),
+            }));
+            const last7d = dayjs.utc().subtract(7, "day").startOf("day").toDate();
         
             const [
                 todayReports,
@@ -277,13 +309,13 @@ export class ReconciliationDashboardService {
             ] = await Promise.all([
                 // Today's status
                 prisma.dailyReconciliation.findMany({
-                    where: { tenantUuid, date: today },
+                    where: { tenantUuid, OR: localDay(0) },
                     select: { storeUuid: true, hasVariance: true, status: true },
                 }),
         
                 // Yesterday's status (most recently completed)
                 prisma.dailyReconciliation.findMany({
-                    where: { tenantUuid, date: yesterday },
+                    where: { tenantUuid, OR: localDay(1) },
                     select: {
                         storeUuid: true,
                         ordersTotal: true,

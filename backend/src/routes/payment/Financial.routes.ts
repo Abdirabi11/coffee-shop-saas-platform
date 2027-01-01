@@ -14,6 +14,7 @@ import { idempotencyMiddleware } from "../../middlewares/idempotency.middleware.
 import { rateLimitByUser } from "../../middlewares/rateLimitByTenant.middleware.ts";
 import { rateLimitByIP } from "../../middlewares/menu/Ratelimitbyip.middleware.ts";
 import { validateZod } from "../../middlewares/validateZod.ts";
+import { reconciliationHistorySchema, resolveVarianceSchema, storeDaySchema } from "../../validators/reconciliation.validator.ts";
 import { listRefundsSchema, refundRejectSchema, refundRequestSchema } from "../../validators/payment.validator.ts";
 
 
@@ -46,6 +47,7 @@ router.get(
 router.get(
     "/reconciliation/stores/:storeUuid/daily",
     ...storeManagerUp,
+    validateZod(storeDaySchema, "query"),
     ReconciliationDashboardController.getDailyReport
 );
  
@@ -53,6 +55,7 @@ router.get(
 router.get(
     "/reconciliation/stores/:storeUuid/history",
     ...storeManagerUp,
+    validateZod(reconciliationHistorySchema, "query"),
     ReconciliationDashboardController.getHistory
 );
  
@@ -67,6 +70,7 @@ router.get(
 router.post(
     "/reconciliation/:reconciliationUuid/resolve",
     ...managerAt(storeOf.record("dailyReconciliation", "reconciliationUuid")),
+    validateZod(resolveVarianceSchema),
     ReconciliationDashboardController.resolveVariance
 );
  
@@ -113,6 +117,7 @@ router.get(
 router.get(
     "/drawer-reports/stores/:storeUuid/daily",
     ...storeManagerUp,
+    validateZod(storeDaySchema, "query"),
     CashDrawerReportController.getDailySummary
 );
  
