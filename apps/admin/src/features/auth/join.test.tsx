@@ -30,7 +30,7 @@ describe("signing up", () => {
         await heading("Your details");
         await fill(type, details);
         await type.click(press("Create account"));
-        await heading("Set up your business");
+        await heading("Tell us about your business");
         expect(sent("/api/auth/signup/verify")[0]).toMatchObject({ phoneNumber: "+252612345678", code: "123456", email: "ann@test.co" });
         expect(sent(SET)).toEqual([{ newPassword: "long-enough" }]);
     });
@@ -41,7 +41,7 @@ describe("signing up", () => {
         await type.click(press("Create account"));
         await heading("Choose a password");
         await fill(type, { Password: "long-enough{Enter}" });
-        await heading("Set up your business");
+        await heading("Tell us about your business");
         expect(sent("/api/auth/signup/verify")).toHaveLength(1);
         expect(sent(SET)).toHaveLength(2);
     });

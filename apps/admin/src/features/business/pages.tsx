@@ -6,23 +6,25 @@ import { useAccount } from "@/app/session";
 import { BusinessList, SignedInFooter, useMembership } from "@/app/shell";
 import { Content, Page } from "@/components/page";
 import { NoAccess, QueryView } from "@/components/query-view";
+import { SetupChecklist } from "@/features/onboarding/checklist";
+import { OwnerStart } from "@/features/onboarding/onboarding-page";
 import { readStored, store as remember } from "@/lib/storage";
 
+// Only an owner with no second store can still be setting up
+function useSettingUp() {
+    const membership = useMembership();
+    return !!membership?.isOwner && membership.tenant.status === "ACTIVE" && membership.stores.length <= 1;
+}
+
 export function StartPage() {
-    return <Navigate to={startPath(useAccount(), useTenantUuid(), readStored("cs:last-store"))} replace />;
+    const path = startPath(useAccount(), useTenantUuid(), readStored("cs:last-store"));
+    const settingUp = useSettingUp();
+    return path === "/overview" && settingUp ? <OwnerStart /> : <Navigate to={path} replace />;
 }
 
 export const SelectBusinessPage = () => (
     <Page title="Choose a business">
         <BusinessList />
-        <SignedInFooter />
-    </Page>
-);
-
-export const OnboardingPage = () => (
-    <Page title="Set up your business">
-        {/* The wizard is P3.2 */}
-        <p>You don't belong to a business yet. Setting one up here is coming soon. If someone invited you, open the link in their email.</p>
         <SignedInFooter />
     </Page>
 );
@@ -47,10 +49,12 @@ export const UsePosPage = () => (
 
 export function OverviewPage() {
     const membership = useMembership();
+    const settingUp = useSettingUp();
     if (!membership || !isTenantWide(membership)) return <Content title="Overview"><NoAccess /></Content>;
     const stores = officeStores(membership);
     return (
         <Content title="Overview">
+            {settingUp && <SetupChecklist />}
             {stores.length === 0 && <p>There are no stores yet.</p>}
             <ul className="grid gap-2">
                 {stores.map(({ uuid, name }) => <li key={uuid}><Link to={`/s/${uuid}`} className="underline">{name}</Link></li>)}

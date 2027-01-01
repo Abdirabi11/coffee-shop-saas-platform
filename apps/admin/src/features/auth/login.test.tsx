@@ -10,7 +10,7 @@ describe("opening the app", () => {
     it("shows no login page to someone who has a session", async () => {
         const { calls } = open("/", { [ROTATE]: hasSession });
         expect((await screen.findByRole("status")).textContent).toBe("Loading…");
-        await heading("Set up your business");
+        await heading("Tell us about your business");
         expect(calls.map((call) => call.path)).toEqual([ROTATE, ME]);
     });
 
@@ -47,7 +47,7 @@ describe("signing in", () => {
         const { type, router } = open("/login?returnTo=https%3A%2F%2Fevil.com", { [PASSWORD]: signedIn });
         await type.type(await screen.findByLabelText("Email or phone"), "+252 61-234 5678");
         await type.type(screen.getByLabelText("Password"), "secret{Enter}");
-        await heading("Set up your business");
+        await heading("Tell us about your business");
         expect(router.state.location.pathname).toBe("/onboarding");
     });
 
@@ -93,7 +93,7 @@ describe("signing in", () => {
         await screen.findByText("That code isn't right.");
         await type.clear(code);
         await type.type(code, "123456{Enter}");
-        await heading("Set up your business");
+        await heading("Tell us about your business");
         expect(sent("/api/auth/login/verify")).toEqual([{ attemptUuid: attempt, code: "111111" }, { attemptUuid: attempt, code: "123456" }]);
     });
 
@@ -105,7 +105,7 @@ describe("signing in", () => {
         await screen.findByRole("alert");
         await type.click(press("Use a backup code"));
         await type.type(screen.getByLabelText("Backup code"), "A1B2C3D4{Enter}");
-        await heading("Set up your business");
+        await heading("Tell us about your business");
         expect(sent("/api/auth/login/2fa")).toEqual([
             { tempToken: "t1", code: "000000", isBackupCode: false }, { tempToken: "t1", code: "A1B2C3D4", isBackupCode: true },
         ]);

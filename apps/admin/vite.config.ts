@@ -2,7 +2,8 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
-const API = "http://localhost:5004";
+// The browser tests run an API of their own
+const API = process.env.API_ORIGIN ?? "http://localhost:5004";
 
 export default defineConfig({
     plugins: [react(), tailwindcss()],

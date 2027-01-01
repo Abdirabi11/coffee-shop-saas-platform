@@ -13,8 +13,8 @@ export const failed = (status: number, code: string, extra: object = {}): Answer
 export const user = { uuid: "u1", phoneNumber: "+252612345678", email: "ann@test.co", name: "Ann", role: "CUSTOMER" };
 export const signedIn: Answer = { body: { success: true, accessToken: "a1", user } };
 // One membership of /auth/me, named by its business
-export const member = (name: string, { role = "STAFF", status = "ACTIVE", stores = {} }: { role?: string; status?: string; stores?: Record<string, string> } = {}) => ({
-    uuid: `m-${name}`, role, isOwner: false, tenant: { uuid: `t-${name}`, name, slug: name, status },
+export const member = (name: string, { role = "STAFF", status = "ACTIVE", isOwner = false, stores = {} }: { role?: string; status?: string; isOwner?: boolean; stores?: Record<string, string> } = {}) => ({
+    uuid: `m-${name}`, role, isOwner, tenant: { uuid: `t-${name}`, name, slug: name, status },
     stores: Object.entries(stores).map(([store, storeRole]) => ({ uuid: `s-${store}`, name: store, role: storeRole, timezone: "UTC" })),
 });
 export const account = (tenantUsers: object[] = [], globalRole = "CUSTOMER"): Answer => ({ body: { success: true, data: {

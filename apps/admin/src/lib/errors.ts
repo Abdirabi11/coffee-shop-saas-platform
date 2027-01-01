@@ -26,7 +26,7 @@ const MESSAGES: Record<string, string> = {
     EMAIL_MISMATCH: "This invitation was sent to a different email address. Sign in with that account.",
     ACCOUNT_EXISTS: "You already have an account with this email. Sign in to accept the invitation.",
     USER_ALREADY_MEMBER: "You already belong to this business.",
-    PLAN_LIMIT_REACHED: "This business's plan has no room for more staff. Ask its owner.",
+    PLAN_LIMIT_REACHED: "This business's plan has no room for more. Its owner can contact support to change it.",
     NO_ACTIVE_SUBSCRIPTION: "This business has no active plan. Ask its owner.",
     RATE_LIMITED: "Too many attempts.",
     RATE_LIMIT_EXCEEDED: "Too many attempts.",

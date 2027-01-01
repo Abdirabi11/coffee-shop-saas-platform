@@ -6,7 +6,8 @@ import { DevicesPage, PasswordPage, SessionsPage, SignOutEverywherePage, TwoFact
 import { AcceptInvitePage, ForgotPasswordPage, ResetPasswordPage, VerifyEmailPage } from "@/features/auth/link-pages";
 import { LoginPage } from "@/features/auth/login-page";
 import { SignupPage } from "@/features/auth/signup-page";
-import { OnboardingPage, OverviewPage, PlatformPage, SelectBusinessPage, StartPage, StorePage, UsePosPage } from "@/features/business/pages";
+import { OverviewPage, PlatformPage, SelectBusinessPage, StartPage, StorePage, UsePosPage } from "@/features/business/pages";
+import { OnboardingPage } from "@/features/onboarding/onboarding-page";
 import { SignedInOnly, SignedOutOnly, WithTenant } from "./session";
 import { Shell } from "./shell";
 
