@@ -137,5 +137,5 @@ export const members = inside("data", z.array(z.object({
 export const auditLog = inside("data", z.array(z.object({ action: z.string(), storeUuid: z.string().nullable(), createdAt: z.string() })));
 
 export const terminals = inside("data", z.object({
-    terminals: z.array(z.object({ uuid: z.string(), name: z.string(), revokedAt: z.string().nullable() })),
+    terminals: z.array(z.object({ uuid: z.string(), name: z.string(), lastSeenAt: z.string().nullable(), revokedAt: z.string().nullable(), createdAt: z.string() })),
 }).transform(({ terminals }) => terminals));

@@ -1,5 +1,5 @@
 // The real client and routes on a server made of canned answers
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, configure, render, screen } from "@testing-library/react";
 import type { ServerEventName, ServerEventPayload } from "@coffee-shop/shared-types";
 import type { Realtime, RealtimeStatus } from "@coffee-shop/api-client/realtime";
 import userEvent from "@testing-library/user-event";
@@ -8,6 +8,9 @@ import { afterEach, beforeEach, vi } from "vitest";
 import { createAdminApi } from "@/app/admin-api";
 import { routes } from "@/app/routes";
 import { AdminProvider } from "@/app/session";
+
+// A file's first page is slow to come up while the other files start as well
+configure({ asyncUtilTimeout: 3000 });
 
 export type Answer = { status?: number; body: unknown };
 export const failed = (status: number, code: string, extra: object = {}): Answer => ({ status, body: { success: false, error: { code, message: code, ...extra }, requestId: "req_1" } });

@@ -29,6 +29,7 @@ export const tenantKeys = (tenantUuid: string) => {
         refunds: (storeUuid: string, filters: object) => [...all, "stores", storeUuid, "orders", "refunds", filters] as const,
         openDrawers: (storeUuid: string) => [...all, "stores", storeUuid, "orders", "open-drawers"] as const,
         terminals: (storeUuid: string) => [...all, "stores", storeUuid, "terminals"] as const,
+        approvals: (storeUuid: string) => [...all, "stores", storeUuid, "approvals"] as const,
         subscription: [...all, "subscription"] as const,
         invitations: [...all, "invitations"] as const,
         staff: [...all, "staff"] as const, // also everything below

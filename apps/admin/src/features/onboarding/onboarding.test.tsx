@@ -130,7 +130,7 @@ describe("afterwards", () => {
         await heading("Overview");
         const list = within(await screen.findByRole("region", { name: "Finish setting up" }));
         expect(list.getAllByRole("listitem").map(({ textContent }) => textContent)).toEqual([
-            "✓ Add items to your menu (done)", "○ Set your opening hours (to do)", "○ Set your tax (to do)", "○ Invite your staff (to do)", "○ Register a till (coming soon)",
+            "✓ Add items to your menu (done)", "○ Set your opening hours (to do)", "○ Set your tax (to do)", "○ Invite your staff (to do)", "○ Register a till (to do)",
         ]);
         await type.click(list.getByRole("link", { name: "Set your opening hours" }));
         await heading("When are you open?");

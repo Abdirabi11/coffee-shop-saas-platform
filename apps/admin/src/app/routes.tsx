@@ -15,6 +15,8 @@ import { RefundsPage } from "@/features/refunds/refunds-page";
 import { AddStaffAnywherePage, AddStaffPage } from "@/features/staff/add-page";
 import { PersonPage } from "@/features/staff/person-page";
 import { AllStaffPage, StoreStaffPage } from "@/features/staff/staff-list";
+import { TerminalsPage } from "@/features/terminals/terminals-page";
+import { ApprovalsPage } from "@/features/time/approvals-page";
 import { SignedInOnly, SignedOutOnly, WithTenant } from "./session";
 import { Shell } from "./shell";
 
@@ -78,6 +80,8 @@ export const routes: RouteObject[] = [
                                     shellPage("/s/:storeUuid/staff", <StoreStaffPage />),
                                     shellPage("/s/:storeUuid/staff/add", <AddStaffPage />),
                                     shellPage("/s/:storeUuid/staff/:userUuid", <PersonPage />),
+                                    shellPage("/s/:storeUuid/approvals", <ApprovalsPage />),
+                                    shellPage("/s/:storeUuid/tills", <TerminalsPage />),
                                 ],
                             },
                         ],

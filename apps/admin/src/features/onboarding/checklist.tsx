@@ -30,13 +30,12 @@ export function SetupChecklist({ dismissible = true }: { dismissible?: boolean }
         );
     }
     if (!invitations.data || !members.data || !terminals.data) return null;
-    const rows: Array<{ name: string; done: boolean; to?: string }> = [
+    const rows: Array<{ name: string; done: boolean; to: string }> = [
         { name: "Add items to your menu", done: facts.hasProduct, to: "/onboarding?step=items" },
         { name: "Set your opening hours", done: facts.hasHours, to: "/onboarding?step=hours" },
         { name: "Set your tax", done: facts.pricingConfirmed, to: "/onboarding?step=tax" },
         { name: "Invite your staff", done: invitations.data.length > 0 || members.data.length > 1, to: "/staff/add" },
-        // Its page comes with the terminals
-        { name: "Register a till", done: terminals.data.some(({ revokedAt }) => !revokedAt) },
+        { name: "Register a till", done: terminals.data.some(({ revokedAt }) => !revokedAt), to: `/s/${storeUuid}/tills` },
     ];
     if (dismissible && rows.every(({ done }) => done)) return null;
     return (
@@ -45,8 +44,8 @@ export function SetupChecklist({ dismissible = true }: { dismissible?: boolean }
                 {rows.map(({ name, done, to }) => (
                     <li key={name}>
                         <span aria-hidden>{done ? "✓" : "○"}</span>{" "}
-                        {to ? <Link to={to} className="underline">{name}</Link> : name}{" "}
-                        <span className="text-sm text-muted-foreground">{done ? "(done)" : to ? "(to do)" : "(coming soon)"}</span>
+                        <Link to={to} className="underline">{name}</Link>{" "}
+                        <span className="text-sm text-muted-foreground">{done ? "(done)" : "(to do)"}</span>
                     </li>
                 ))}
             </ul>

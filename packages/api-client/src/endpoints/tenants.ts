@@ -36,4 +36,6 @@ export const staff = {
 
 export const terminals = {
     list: defineEndpoint({ method: "GET", path: "/api/pos/terminals", scope: "tenant", query: z.object({ storeUuid: z.uuid() }), response: s.terminals }),
+    // For good: the same device has to be registered again
+    revoke: defineEndpoint({ method: "POST", path: "/api/pos/terminals/:terminalUuid/revoke", scope: "tenant", response: zDone }),
 };

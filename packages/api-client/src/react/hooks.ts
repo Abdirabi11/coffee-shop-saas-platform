@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { auth, invitations, menu, plans, staff, stores, subscriptions, tenants, terminals } from "../endpoints/index.ts";
+import { approvals, auth, invitations, menu, plans, staff, stores, subscriptions, tenants, terminals } from "../endpoints/index.ts";
 import { ApiError } from "../http/errors.ts";
 import { myKeys, publicKeys } from "./keys.ts";
 import { useMyMutation, useMyQuery, useTenantMutation, useTenantQuery, useUncachedTenantAction } from "./provider.ts";
@@ -68,6 +68,44 @@ export const useStorePricingConfirmed = (storeUuid: string, options?: { enabled?
     }, options);
 export const useTerminals = (storeUuid: string, options?: { enabled?: boolean }) =>
     useTenantQuery((keys) => keys.terminals(storeUuid), (api, signal) => api.request(terminals.list, { query: { storeUuid }, signal }), options);
+
+export const useRevokeTerminal = (storeUuid: string) =>
+    useTenantMutation((api, terminalUuid: string) => api.request(terminals.revoke, { params: { terminalUuid } }), (keys) => keys.terminals(storeUuid));
+
+// ── Waiting for somebody's approval ──
+
+// Together, since a request can be about hours that are listed as well
+export const useApprovals = (storeUuid: string) =>
+    useTenantQuery((keys) => keys.approvals(storeUuid), async (api, signal) => {
+        const [hours, requests] = await Promise.all([
+            api.request(approvals.hours, { params: { storeUuid }, query: { limit: 200 }, signal }),
+            api.request(approvals.requests, { params: { storeUuid }, signal }),
+        ]);
+        return { hours, requests };
+    }, { refetchInterval: 60_000 });
+// One after the other, each with its own outcome. Approving hours leaves the
+// requests about them open, so those are answered too; should that fail, the
+// hours are approved all the same and the request is still listed.
+export const useApproveHours = (storeUuid: string) =>
+    useTenantMutation(async (api, chosen: Array<{ timeEntryUuid: string; requestUuids: string[] }>) => {
+        const outcomes: Array<{ timeEntryUuid: string; error?: unknown }> = [];
+        for (const { timeEntryUuid, requestUuids } of chosen) {
+            try {
+                await api.request(approvals.approveHours, { params: { timeEntryUuid } });
+                for (const requestUuid of requestUuids) await api.request(approvals.approve, { params: { requestUuid } }).catch(() => undefined);
+                outcomes.push({ timeEntryUuid });
+            } catch (error) {
+                outcomes.push({ timeEntryUuid, error });
+            }
+        }
+        return outcomes;
+    }, (keys) => keys.approvals(storeUuid));
+export const useAnswerRequest = (storeUuid: string) =>
+    useTenantMutation((api, { requestUuid, approve }: { requestUuid: string; approve: boolean }) =>
+        api.request(approve ? approvals.approve : approvals.reject, { params: { requestUuid } }), (keys) => keys.approvals(storeUuid));
+export const useSignOffDrawer = (storeUuid: string) =>
+    useTenantMutation((api, { drawerUuid, actualCash }: { drawerUuid: string; actualCash?: number }) =>
+        api.request(approvals.signOffDrawer, { params: { drawerUuid }, body: { actualCash } }), (keys) => keys.approvals(storeUuid));
 
 // ── Menu ──
 
