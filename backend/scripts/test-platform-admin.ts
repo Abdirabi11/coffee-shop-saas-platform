@@ -1,7 +1,7 @@
 // LOCAL PLATFORM CONSOLE CHECKS
 // What a super admin looks up and changes over HTTP: finding tenants and
 // users, who is banned or suspended and why, every plan including disabled
-// ones, offering a plan at sign-up, and changing a quota under a subscriber.
+// ones, that every dashboard and analytics endpoint answers, offering a plan at sign-up, and changing a quota under a subscriber.
 // Mounts the real routers in a throwaway Express app. Every run creates its
 // own users, tenants and plans (left behind, tagged with the run id; the plan
 // is made private again, so that sign-up doesn't offer it).
@@ -26,6 +26,9 @@ const { errorEnvelope } = await import("../src/middlewares/errorEnvelope.middlew
 const { errorHandler } = await import("../src/middlewares/errorHandler.middleware.ts");
 const { SubscriptionService } = await import("../src/services/billing/Subscription.service.ts");
 const { default: platformRoutes } = await import("../src/routes/superAdmin/superAdmin.routes.ts");
+const { default: dashboardRoutes } = await import("../src/routes/dashboards/superadmin.routes.ts");
+const { default: analyticsRoutes } = await import("../src/routes/superAdmin/superAdminAnalytics.routes.ts");
+const { default: webhookAdminRoutes } = await import("../src/routes/webhooks/webhookAdmin.routes.ts");
 const { default: planRoutes } = await import("../src/routes/billing/plan.routes.ts");
 
 let failures = 0;
@@ -68,6 +71,9 @@ async function main() {
     app.use(errorEnvelope);
     app.use(express.json());
     app.use("/api/admin/platform", platformRoutes);
+    app.use("/api/admin/dashboard", dashboardRoutes);
+    app.use("/api/admin/analytics", analyticsRoutes);
+    app.use("/api/admin/webhooks", webhookAdminRoutes);
     app.use("/api/plans", planRoutes);
     app.use(errorHandler);
     const server = app.listen(0, "127.0.0.1");
@@ -174,6 +180,14 @@ async function main() {
         check(`GET ${path}`, outcome(await call("GET", `${P}${path}`, root)), "400 VALIDATION_ERROR");
     }
     check("a limit of 0", outcome(await call("PUT", `${planPath}/quotas/maxStores`, root, { limit: 0 })), "400 VALIDATION_ERROR");
+
+    console.log("\n5. Every dashboard answers");
+    const period = `dateFrom=${new Date(Date.now() - 86_400_000).toISOString()}&dateTo=${new Date().toISOString()}`;
+    for (const path of [
+        ...["overview", "health", "risk", "alerts", "tenant-health", "tenant-list", `revenue?${period}`, `tenants?${period}`, `growth?${period}`].map((name) => `/admin/dashboard/${name}`),
+        ...["kpis", "revenue", "churn", "arpu-ltv", "cohort-retention", "tenant-growth", "fraud", "snapshots?type=CHURN"].map((name) => `/admin/analytics/${name}`),
+        "/admin/webhooks/dlq", "/admin/webhooks/statistics",
+    ]) check(path.split("?")[0]!, outcome(await call("GET", path, root)), "200");
 
     server.close();
 }
