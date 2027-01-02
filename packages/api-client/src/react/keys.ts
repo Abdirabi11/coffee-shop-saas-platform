@@ -28,6 +28,8 @@ export const tenantKeys = (tenantUuid: string) => {
         receipt: (storeUuid: string, paymentUuid: string) => [...all, "stores", storeUuid, "orders", "receipt", paymentUuid] as const,
         refunds: (storeUuid: string, filters: object) => [...all, "stores", storeUuid, "orders", "refunds", filters] as const,
         openDrawers: (storeUuid: string) => [...all, "stores", storeUuid, "orders", "open-drawers"] as const,
+        dashboard: (storeUuid: string, ...part: unknown[]) => [...all, "stores", storeUuid, "dashboard", ...part] as const,
+        tenantDashboard: (...part: unknown[]) => [...all, "dashboard", ...part] as const,
         terminals: (storeUuid: string) => [...all, "stores", storeUuid, "terminals"] as const,
         shifts: (storeUuid: string) => [...all, "stores", storeUuid, "shifts"] as const, // also everything below
         shiftDays: (storeUuid: string, dates: string[]) => [...all, "stores", storeUuid, "shifts", "days", dates] as const,

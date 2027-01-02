@@ -9,6 +9,6 @@ export type { ClientAuth, Tokens } from "./http/refresh.ts";
 export * from "./http/webAuth.ts";
 export * from "./money/cash.ts";
 export * from "./money/estimateOrder.ts";
-export { formatMoney, parseMoneyInput } from "./money/money.ts";
+export { decimalMoney, formatMoney, parseMoneyInput } from "./money/money.ts";
 export * from "./time/storeTime.ts";
 export * as schemas from "./schemas/index.ts";
