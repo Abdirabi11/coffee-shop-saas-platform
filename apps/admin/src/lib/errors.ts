@@ -80,6 +80,13 @@ const MESSAGES: Record<string, string> = {
     NO_OPEN_DRAWER: "That drawer was closed. Choose another.",
     INSUFFICIENT_DRAWER_CASH: "There isn't enough cash in that drawer. Choose another.",
     IDEMPOTENCY_IN_PROGRESS: "The first try is still being worked on. Try again in a moment.",
+    TENANT_NOT_FOUND: "This business isn't there.",
+    TENANT_ALREADY_SUSPENDED: "Someone else already suspended this business.",
+    TENANT_NOT_SUSPENDED: "Someone else already reactivated this business.",
+    USER_ALREADY_BANNED: "Someone else already banned this person.",
+    USER_NOT_BANNED: "Someone else already lifted this ban.",
+    CANNOT_BAN_SUPER_ADMIN: "This person runs the platform, so they can't be banned.",
+    CANNOT_BAN_SELF: "You can't ban yourself.",
     MAINTENANCE_MODE: "We're doing maintenance. Try again in a few minutes.",
 };
 

@@ -4,6 +4,8 @@ import { AccountMenu, navLink } from "@/app/shell";
 import { Content } from "@/components/page";
 import { MaintenancePage } from "./maintenance-page";
 import { OverviewPage } from "./overview-page";
+import { TenantPage, TenantsPage } from "./tenants-pages";
+import { UsersPage } from "./users-page";
 
 function MaintenanceState() {
     const { data, error } = useMaintenance();
@@ -29,11 +31,16 @@ export default function Console() {
             <div className="md:flex">
                 <nav aria-label="Main" className="flex flex-wrap gap-1 p-3 md:w-52 md:shrink-0 md:flex-col md:flex-nowrap">
                     <NavLink to="/platform" end className={navLink}>Overview</NavLink>
+                    <NavLink to="/platform/businesses" className={navLink}>Businesses</NavLink>
+                    <NavLink to="/platform/people" className={navLink}>People</NavLink>
                     <NavLink to="/platform/maintenance" className={navLink}>Maintenance</NavLink>
                 </nav>
                 <main id="content" tabIndex={-1} className="min-w-0 flex-1 p-6 outline-none">
                     <Routes>
                         <Route index element={<OverviewPage />} />
+                        <Route path="businesses" element={<TenantsPage />} />
+                        <Route path="businesses/:tenantUuid" element={<TenantPage />} />
+                        <Route path="people" element={<UsersPage />} />
                         <Route path="maintenance" element={<MaintenancePage />} />
                         <Route path="*" element={<Content title="Page not found"><Link to="/platform" className="underline">Go to the overview</Link></Content>} />
                     </Routes>

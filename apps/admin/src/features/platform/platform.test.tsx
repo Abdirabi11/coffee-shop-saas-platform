@@ -23,7 +23,7 @@ const answers = {
     [MAINTENANCE]: ok({ enabled: false, message: null }),
     [`${DASHBOARD}/health`]: ok({ activity: { orders24h: 31, payments24h: 29, signups24h: 2 }, issues: { failedPayments24h: 1 } }),
     [`${DASHBOARD}/risk`]: ok({ payments: { failed7d: 6 } }),
-    [`${DASHBOARD}/tenant-health`]: ok({ pastDue: 4 }),
+    [`${DASHBOARD}/tenant-health`]: ok({ pastDue: 4, trialing: 3 }),
     [`${DASHBOARD}/alerts?limit=20`]: ok({ alerts: [{ uuid: "a1", level: "CRITICAL", title: "Orphaned payment", message: "Paid, but without an order", createdAt: "2027-01-01T10:00:00.000Z" }] }),
     "/api/admin/webhooks/statistics": { body: { success: true, statistics: { dlqCount: 5 } } },
     ...Object.fromEntries([30, 7].flatMap((days) => [

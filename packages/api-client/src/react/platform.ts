@@ -24,6 +24,25 @@ export const usePlatformAlerts = (limit: number) =>
 export const useWebhookStatistics = () =>
     useMyQuery(platformKeys.part("webhook-statistics"), (api, signal) => api.request(platform.webhookStatistics, { signal }), minutely);
 
+export const PLATFORM_PAGE = 25;
+type Search = { search?: string; offset: number };
+export const usePlatformTenants = (query: Search & { status?: "ACTIVE" | "SUSPENDED" }) =>
+    useMyQuery(platformKeys.part("tenants", "list", query), (api, signal) => api.request(platform.tenants, { query: { ...query, limit: PLATFORM_PAGE }, signal }), minutely);
+export const usePlatformTenant = (tenantUuid: string) =>
+    useMyQuery(platformKeys.part("tenants", tenantUuid), (api, signal) => api.request(platform.tenant, { params: { tenantUuid }, signal }), minutely);
+export const usePlatformUsers = (query: Search & { banned?: boolean }) =>
+    useMyQuery(platformKeys.part("users", query), (api, signal) => api.request(platform.users, { query: { ...query, limit: PLATFORM_PAGE }, signal }), minutely);
+
+// These change the counts of the overview as well
+export const useSuspendTenant = (tenantUuid: string) =>
+    useMyMutation((api, body: z.input<typeof platform.suspendTenant.body>) => api.request(platform.suspendTenant, { params: { tenantUuid }, body }), platformKeys.all);
+export const useReactivateTenant = (tenantUuid: string) =>
+    useMyMutation<void, void>((api) => api.request(platform.reactivateTenant, { params: { tenantUuid } }), platformKeys.all);
+export const useBanUser = (userUuid: string) =>
+    useMyMutation((api, body: z.input<typeof platform.banUser.body>) => api.request(platform.banUser, { params: { userUuid }, body }), platformKeys.all);
+export const useUnbanUser = (userUuid: string) =>
+    useMyMutation<void, void>((api) => api.request(platform.unbanUser, { params: { userUuid } }), platformKeys.all);
+
 // Another admin can turn it on or off
 export const useMaintenance = () =>
     useMyQuery(platformKeys.maintenance, (api, signal) => api.request(platform.maintenance, { signal }), { refetchInterval: 30_000 });
