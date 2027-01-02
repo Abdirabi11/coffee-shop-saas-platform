@@ -1,4 +1,4 @@
-// The only file that touches localStorage, and all that is kept there.
+// The only file that touches the browser's storage, and all that is kept there.
 // Never a token (docs/plan/RULES.md F6).
 type Key = "cs:device-id" | "cs:last-tenant" | "cs:last-store";
 
@@ -20,6 +20,25 @@ export function store(key: Key, value: string) {
     } catch {
         memory.set(key, value);
     }
+}
+
+// The business a super admin is viewing in this tab, so that reloading goes on
+// viewing it. Not in localStorage: the other tabs aren't viewing it.
+const VIEWED = "cs:viewed-tenant";
+
+export function readViewed(): string | null {
+    try {
+        return sessionStorage.getItem(VIEWED);
+    } catch {
+        return null;
+    }
+}
+
+export function storeViewed(tenantUuid: string | null) {
+    try {
+        if (tenantUuid) sessionStorage.setItem(VIEWED, tenantUuid);
+        else sessionStorage.removeItem(VIEWED);
+    } catch { /* then it ends with the page */ }
 }
 
 // One per browser profile, for good

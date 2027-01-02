@@ -2,6 +2,7 @@ import { useState } from "react";
 import { type schemas, storeClock } from "@coffee-shop/api-client";
 import { useShiftCoverage, useShifts, useStaffAt } from "@coffee-shop/api-client/react";
 import { useSearchParams } from "react-router";
+import { useReadOnly } from "@/app/session";
 import { type Store, StoreContent } from "@/app/store-page";
 import { QueryView } from "@/components/query-view";
 import { Button } from "@/components/ui/button";
@@ -85,12 +86,13 @@ function Table({ store, days, byDay, people }: { store: Store; days: string[]; b
 const STATUSES: Record<string, string> = { IN_PROGRESS: "Started", COMPLETED: "Done", NO_SHOW: "Didn't come" };
 
 function Entry({ store, worker, shift }: { store: Store; worker: Worker; shift: schemas.Shift }) {
+    const readOnly = useReadOnly();
     const clock = (instant: string) => storeClock(instant, store.timezone).time;
     const later = daysLater(shift, store.timezone);
     const text = `${clock(shift.scheduledStart)}–${clock(shift.scheduledEnd)}${later > 0 ? ` +${later}` : ""}`;
     return (
         <div>
-            {store.managed && shift.status === "SCHEDULED" ? <EditShift store={store} worker={worker} shift={shift} text={text} /> : <span>{text}</span>}
+            {store.managed && !readOnly && shift.status === "SCHEDULED" ? <EditShift store={store} worker={worker} shift={shift} text={text} /> : <span>{text}</span>}
             {(shift.role !== worker.role || shift.status !== "SCHEDULED") && (
                 <span className="block text-xs text-muted-foreground">{[shift.role !== worker.role && roleLabel(shift.role), shift.status !== "SCHEDULED" && (STATUSES[shift.status] ?? shift.status)].filter(Boolean).join(" · ")}</span>
             )}

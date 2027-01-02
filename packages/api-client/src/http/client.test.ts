@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import { z } from "zod";
 import { type ApiClientConfig, createApiClient, defineEndpoint, type FetchLike } from "./client.ts";
-import { ApiError, ApiSchemaError, NetworkError, TenantRequiredError, toApiError } from "./errors.ts";
+import { ApiError, ApiSchemaError, NetworkError, ReadOnlyError, TenantRequiredError, toApiError } from "./errors.ts";
 import { newIdempotencyKey } from "./idempotency.ts";
 import { nativeAuth, posAuth } from "./nativeAuth.ts";
 import type { ClientAuth } from "./refresh.ts";
@@ -118,6 +118,27 @@ describe("requests", () => {
         const { client } = clientFor(server, undefined, { getTenantUuid: () => null });
         expect(await failure(client.request(getThing, thing))).toBeInstanceOf(TenantRequiredError);
         expect(server.calls).toHaveLength(0);
+    });
+
+    it("only reads while read-only, whatever the scope, and can still sign out", async () => {
+        const server = fakeServer();
+        let readOnly = true;
+        const { client, onSignedOut } = clientFor(server, undefined, { isReadOnly: () => readOnly });
+        await client.signIn({ accessToken: server.valid, refreshToken: "R1" });
+        for (const method of ["POST", "PUT", "PATCH", "DELETE"] as const) {
+            for (const scope of ["public", "user", "tenant"] as const) {
+                expect(await failure(client.request(defineEndpoint({ method, path: "/api/things", scope, response: ok })))).toBeInstanceOf(ReadOnlyError);
+            }
+        }
+        expect(server.calls).toHaveLength(0);
+        await settle(client.request(getThing, thing));
+        readOnly = false;
+        await settle(client.request(pay, { body: { amount: 5 }, idempotencyKey: "k" }));
+        expect(server.calls.map(({ method }) => method)).toEqual(["GET", "POST"]);
+        readOnly = true;
+        await settle(client.signOut());
+        expect(server.count("/api/auth/logout")).toBe(1);
+        expect(onSignedOut).toHaveBeenCalledOnce();
     });
 
     it("the types ask for a key, parameters and a body where they are needed", () => {

@@ -1,5 +1,5 @@
 import { z, type ZodType } from "zod";
-import { ApiError, ApiSchemaError, NetworkError, signedOutError, TenantRequiredError, toApiError, UPSTREAM_ERROR } from "./errors.ts";
+import { ApiError, ApiSchemaError, NetworkError, ReadOnlyError, signedOutError, TenantRequiredError, toApiError, UPSTREAM_ERROR } from "./errors.ts";
 import { type ClientAuth, readClaims, type Tokens } from "./refresh.ts";
 
 export type FetchLike = (url: string, init: {
@@ -48,6 +48,9 @@ export type ApiClientConfig = {
     getDeviceId: () => string | Promise<string>; // one per install or browser profile, for good
     auth: ClientAuth;
     getTenantUuid: () => string | null;
+    // While true only GET requests are sent. Signing out and refreshing the
+    // session still work.
+    isReadOnly?: () => boolean;
     onSignedOut: () => void;
     fetch?: FetchLike;
     // An answer that doesn't fit its schema is thrown as well; report it here
@@ -178,6 +181,7 @@ export function createApiClient(config: ApiClientConfig) {
 
     async function requestFull<D extends EndpointDef>(def: D, ...[args]: Args<D>): Promise<FullResponse<z.output<D["response"]>>> {
         const endpoint = `${def.method} ${def.path}`;
+        if (def.method !== "GET" && config.isReadOnly?.()) throw new ReadOnlyError(endpoint);
         const { params, body, query, idempotencyKey, ...options }: AnyArgs = args ?? {};
 
         const headers: Record<string, string> = { ...options.headers };

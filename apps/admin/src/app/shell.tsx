@@ -5,10 +5,12 @@ import { Menu, MenuItem } from "@/components/menu";
 import { Page } from "@/components/page";
 import { Button } from "@/components/ui/button";
 import { canManageStore, findMembership, isBusinessAdmin, isTenantWide, officeStores } from "./access";
-import { useAccount, useAdmin } from "./session";
+import { useAccount, useAdmin, useReadOnly } from "./session";
+import { useViewedMembership } from "./viewing";
 
 export function useMembership() {
-    return findMembership(useAccount(), useTenantUuid());
+    const own = findMembership(useAccount(), useTenantUuid());
+    return useViewedMembership() ?? own;
 }
 
 export function useSwitchTenant() {
@@ -100,12 +102,13 @@ export const navLink = "rounded-md px-3 py-2 text-sm hover:bg-muted aria-[curren
 export function Shell() {
     const account = useAccount();
     const membership = useMembership();
+    const readOnly = useReadOnly();
     const navigate = useNavigate();
     const switchTenant = useSwitchTenant();
     const storeUuid = useMatch("/s/:storeUuid/*")?.params.storeUuid;
     if (!membership) return <Navigate to="/" replace />;
     const { tenant } = membership;
-    if (tenant.status !== "ACTIVE") return <Suspended name={tenant.name} />;
+    if (tenant.status !== "ACTIVE" && !readOnly) return <Suspended name={tenant.name} />;
 
     const tenantWide = isTenantWide(membership);
     const stores = officeStores(membership);
@@ -114,7 +117,7 @@ export function Shell() {
         <div className="min-h-dvh">
             <a href="#content" className="sr-only focus:not-sr-only focus:absolute focus:z-20 focus:bg-card focus:p-3">Skip to content</a>
             <header className="flex flex-wrap items-center gap-2 border-b bg-card p-3">
-                {account.memberships.length > 1
+                {account.memberships.length > 1 && !readOnly
                     ? (
                         <Menu label={`Business: ${tenant.name}`} trigger={tenant.name}>
                             {account.memberships.map(({ uuid, tenant: other }) => (

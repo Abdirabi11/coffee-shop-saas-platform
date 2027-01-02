@@ -2,7 +2,7 @@ import { ApiError, AUTH_CHANNEL, createApiClient, type FetchLike, type LocksLike
 import { createTenantSelection, myKeys } from "@coffee-shop/api-client/react";
 import { createRealtime, type Realtime } from "@coffee-shop/api-client/realtime";
 import { MutationCache, QueryCache, QueryClient } from "@tanstack/react-query";
-import { deviceId, store } from "@/lib/storage";
+import { deviceId, readViewed, store, storeViewed } from "@/lib/storage";
 
 // starting     asking whether the browser's cookie still holds a session, or
 //              changing business: nothing of an account is on screen
@@ -35,6 +35,10 @@ export function createAdminApi({ fetch, realtime: given }: { fetch?: FetchLike; 
         defaultOptions: { queries: { staleTime: 30_000 } },
     });
     const tenant = createTenantSelection();
+    // The business a super admin is only viewing. What the pages hide and what
+    // the client refuses to send both follow from this one value.
+    const view = createTenantSelection(readViewed());
+    view.subscribe(() => storeViewed(view.get()));
     const auth = webAuth({
         locks: navigator.locks as LocksLike | undefined,
         channel: new BroadcastChannel(AUTH_CHANNEL),
@@ -50,12 +54,14 @@ export function createAdminApi({ fetch, realtime: given }: { fetch?: FetchLike; 
         clientType: "web",
         getDeviceId: deviceId,
         getTenantUuid: tenant.get,
+        isReadOnly: () => view.get() !== null,
         auth,
         // Here, in another tab, or refused by the server
         onSignedOut: () => {
             realtime.close();
             queries.clear();
             tenant.set(null);
+            view.set(null);
             setStatus(leaving ? "left" : "signed-out");
         },
         onSchemaError: (error) => console.error(error),
@@ -63,10 +69,17 @@ export function createAdminApi({ fetch, realtime: given }: { fetch?: FetchLike; 
     });
     const realtime = given ?? createRealtime({ origin: "", getAccessToken: client.getAccessToken, refresh: client.refresh, log: (message) => console.warn(message) });
 
+    const enterTenant = (tenantUuid: string | null) => {
+        queries.removeQueries({ predicate: ({ queryKey }) => queryKey[0] !== myKeys.all[0] });
+        tenant.set(tenantUuid);
+        if (tenantUuid && !view.get()) store("cs:last-tenant", tenantUuid);
+    };
+
     return {
         client,
         queries,
         tenant,
+        view,
         realtime,
         status: {
             get: () => status,
@@ -98,10 +111,11 @@ export function createAdminApi({ fetch, realtime: given }: { fetch?: FetchLike; 
             }
         },
         // The business this page starts in, when none has been on screen yet
-        enterTenant(tenantUuid: string | null) {
-            queries.removeQueries({ predicate: ({ queryKey }) => queryKey[0] !== myKeys.all[0] });
-            tenant.set(tenantUuid);
-            if (tenantUuid) store("cs:last-tenant", tenantUuid);
+        enterTenant,
+        // Writing is possible again only once the business is no longer selected
+        leaveView() {
+            enterTenant(null);
+            view.set(null);
         },
         // Takes the old business off the screen before anything of the new one
         // is asked for

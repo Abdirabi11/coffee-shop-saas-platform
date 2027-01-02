@@ -25,6 +25,7 @@ import { TerminalsPage } from "@/features/terminals/terminals-page";
 import { ApprovalsPage } from "@/features/time/approvals-page";
 import { SignedInOnly, SignedOutOnly, WithTenant } from "./session";
 import { Shell } from "./shell";
+import { EnterView, LeaveView, WithViewedTenant } from "./viewing";
 
 function RouteFailed({ inShell = false }: { inShell?: boolean }) {
     console.error(useRouteError());
@@ -52,28 +53,35 @@ export const routes: RouteObject[] = [
         errorElement: <RouteFailed />,
         children: [
             { element: <SignedOutOnly />, children: [page("/login", <LoginPage />), page("/signup", <SignupPage />)] },
-            page("/forgot-password", <ForgotPasswordPage />),
-            page("/reset-password", <ResetPasswordPage />),
-            page("/verify-email", <VerifyEmailPage />),
-            page("/accept-invite", <AcceptInvitePage />),
+            { element: <LeaveView />, children: [
+                page("/forgot-password", <ForgotPasswordPage />),
+                page("/reset-password", <ResetPasswordPage />),
+                page("/verify-email", <VerifyEmailPage />),
+                page("/accept-invite", <AcceptInvitePage />),
+            ] },
             {
                 element: <SignedInOnly />,
                 children: [{ element: <TwoFactorFirst />, children: [
-                    page("/account/password", <PasswordPage />),
-                    page("/account/two-factor", <TwoFactorPage />),
-                    page("/account/sessions", <SessionsPage />),
-                    page("/account/devices", <DevicesPage />),
-                    page("/account/sign-out-everywhere", <SignOutEverywherePage />),
-                    page("/platform/*", <PlatformGate notFound={<NotFound />} />),
+                    page("/view-business/:tenantUuid", <EnterView notFound={<NotFound />} />),
+                    { element: <LeaveView />, children: [
+                        page("/account/password", <PasswordPage />),
+                        page("/account/two-factor", <TwoFactorPage />),
+                        page("/account/sessions", <SessionsPage />),
+                        page("/account/devices", <DevicesPage />),
+                        page("/account/sign-out-everywhere", <SignOutEverywherePage />),
+                        page("/platform/*", <PlatformGate notFound={<NotFound />} />),
+                    ] },
                     {
                         element: <WithTenant />,
                         children: [
-                            page("/", <StartPage />),
-                            page("/onboarding", <OnboardingPage />),
-                            page("/select-business", <SelectBusinessPage />),
-                            page("/use-pos", <UsePosPage />),
+                            { element: <LeaveView />, children: [
+                                page("/", <StartPage />),
+                                page("/onboarding", <OnboardingPage />),
+                                page("/select-business", <SelectBusinessPage />),
+                                page("/use-pos", <UsePosPage />),
+                            ] },
                             {
-                                element: <Shell />,
+                                element: <WithViewedTenant><Shell /></WithViewedTenant>,
                                 children: [
                                     shellPage("/overview", <OverviewPage />),
                                     shellPage("/staff", <AllStaffPage />),

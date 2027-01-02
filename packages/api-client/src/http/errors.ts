@@ -51,6 +51,14 @@ export class TenantRequiredError extends Error {
     }
 }
 
+// Refused here, without asking the server: see isReadOnly in ApiClientConfig
+export class ReadOnlyError extends Error {
+    override name = "ReadOnlyError";
+    constructor(endpoint: string) {
+        super(`${endpoint} would change something while only viewing`);
+    }
+}
+
 // Not JSON: a proxy's error page, a hotel Wi-Fi login page
 export const UPSTREAM_ERROR = "UPSTREAM_ERROR";
 

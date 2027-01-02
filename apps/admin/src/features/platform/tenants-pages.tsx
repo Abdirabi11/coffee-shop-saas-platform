@@ -87,7 +87,10 @@ function Details({ tenant }: { tenant: schemas.PlatformTenant }) {
             <h2 className="text-lg font-semibold">{name}</h2>
             <section aria-label="Status" className="grid justify-items-start gap-3">
                 <p><strong>{words(status)}</strong>{suspendedAt && ` since ${day(suspendedAt)}`}{suspendedReason && `: ${suspendedReason}`}</p>
-                {status === "SUSPENDED" ? <Reactivate tenant={tenant} /> : status === "ACTIVE" && <Suspend tenant={tenant} />}
+                <div className="flex flex-wrap gap-3">
+                    <Button asChild variant="outline"><Link to={`/view-business/${tenant.uuid}`}>View as this business</Link></Button>
+                    {status === "SUSPENDED" ? <Reactivate tenant={tenant} /> : status === "ACTIVE" && <Suspend tenant={tenant} />}
+                </div>
             </section>
             <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
                 {facts.map(([fact, value]) => <div key={fact} className="contents"><dt className="text-muted-foreground">{fact}</dt><dd className="min-w-0 break-words">{value}</dd></div>)}

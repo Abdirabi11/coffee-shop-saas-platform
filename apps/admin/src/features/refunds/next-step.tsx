@@ -1,7 +1,7 @@
 import { formatMoney, type schemas } from "@coffee-shop/api-client";
 import { useApproveRefund, useMarkCardRefunded, useOpenDrawers, usePayCashRefund, useRejectRefund } from "@coffee-shop/api-client/react";
 import { type FormEvent, useState } from "react";
-import { useAccount } from "@/app/session";
+import { useAccount, useReadOnly } from "@/app/session";
 import type { Store } from "@/app/store-page";
 import { Field } from "@/components/field";
 import { FormError } from "@/components/form-error";
@@ -14,8 +14,11 @@ type Props = { refund: schemas.Refund; store: Store };
 
 // What has to happen now for the money to go back, and the means to do it
 export function NextStep({ refund, store }: Props) {
+    const readOnly = useReadOnly();
     const [done, setDone] = useState<string>();
     if (done) return <p role="status">{done}</p>;
+    // The refund's status is listed above this
+    if (readOnly && refund.nextAction !== "AUTOMATIC") return null;
     switch (refund.nextAction) {
         case "PAY_CASH": return <PayCash refund={refund} store={store} onDone={setDone} />;
         case "KEY_ON_TERMINAL": return store.managed

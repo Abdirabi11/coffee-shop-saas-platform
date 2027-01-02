@@ -1,4 +1,4 @@
-import { ApiError, NetworkError } from "@coffee-shop/api-client";
+import { ApiError, NetworkError, ReadOnlyError } from "@coffee-shop/api-client";
 
 // The one place where an error code becomes words
 const MESSAGES: Record<string, string> = {
@@ -98,6 +98,7 @@ const announcement = (message: string) => (["MAINTENANCE_MODE", "Service under m
 // requestId only with the fallback: a known message says all there is to say
 export function describeError(error: unknown, messages: Record<string, string> = {}): { message: string; requestId?: string } {
     if (error instanceof NetworkError) return { message: "Can't reach the server. Check your connection and try again." };
+    if (error instanceof ReadOnlyError) return { message: "You're only viewing this business, so nothing was changed." };
     if (error instanceof ApiError) {
         const announced = error.code === "MAINTENANCE_MODE" && announcement(error.message);
         if (announced) return { message: announced };

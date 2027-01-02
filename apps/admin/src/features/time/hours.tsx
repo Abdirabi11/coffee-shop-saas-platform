@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { formatInStoreTz, type schemas } from "@coffee-shop/api-client";
 import { useApproveHours } from "@coffee-shop/api-client/react";
-import { useAccount } from "@/app/session";
+import { useAccount, useReadOnly } from "@/app/session";
 import type { Store } from "@/app/store-page";
 import { FormError } from "@/components/form-error";
 import { Button } from "@/components/ui/button";
@@ -21,6 +21,7 @@ const duration = (hours: number) => {
 
 export function Hours({ store, hours, requests }: { store: Store; hours: { entries: Entry[]; total: number }; requests: schemas.ApprovalRequest[] }) {
     const { uuid: me } = useAccount();
+    const readOnly = useReadOnly();
     const approve = useApproveHours(store.uuid);
     const { submit, error, blocked } = useSubmit();
     const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
@@ -28,7 +29,7 @@ export function Hours({ store, hours, requests }: { store: Store; hours: { entri
     const [results, setResults] = useState<Array<{ uuid: string; label: string; error?: unknown }>>([]);
     const at = (instant: string) => formatInStoreTz(instant, store.timezone);
     const label = ({ user, clockInAt }: Entry) => `${user.firstName} ${user.lastName}, ${at(clockInAt)}`;
-    const canApprove = ({ userUuid, clockOutAt }: Entry) => userUuid !== me && clockOutAt !== null;
+    const canApprove = ({ userUuid, clockOutAt }: Entry) => !readOnly && userUuid !== me && clockOutAt !== null;
     const open = hours.entries.filter(canApprove);
     const selected = open.filter(({ uuid }) => chosen.has(uuid));
 
@@ -68,7 +69,7 @@ export function Hours({ store, hours, requests }: { store: Store; hours: { entri
                             <thead>
                                 <tr className="border-b">
                                     <th scope="col" className="p-2">
-                                        <input type="checkbox" aria-label="Choose all" disabled={blocked || open.length === 0} checked={open.length > 0 && selected.length === open.length} onChange={(event) => setChosen(new Set(event.target.checked ? open.map(({ uuid }) => uuid) : []))} />
+                                        {!readOnly && <input type="checkbox" aria-label="Choose all" disabled={blocked || open.length === 0} checked={open.length > 0 && selected.length === open.length} onChange={(event) => setChosen(new Set(event.target.checked ? open.map(({ uuid }) => uuid) : []))} />}
                                     </th>
                                     {["Name", "Clocked in", "Clocked out", "Breaks", "Worked", "Why it waits"].map((name) => <th key={name} scope="col" className="p-2 font-medium">{name}</th>)}
                                 </tr>
@@ -94,7 +95,7 @@ export function Hours({ store, hours, requests }: { store: Store; hours: { entri
                             </tbody>
                         </table>
                     </div>
-                    <div><Button disabled={blocked || selected.length === 0} onClick={() => void send()}>{blocked ? "Approving…" : `Approve ${selected.length} chosen`}</Button></div>
+                    {!readOnly && <div><Button disabled={blocked || selected.length === 0} onClick={() => void send()}>{blocked ? "Approving…" : `Approve ${selected.length} chosen`}</Button></div>}
                 </>
             )}
         </section>

@@ -7,6 +7,7 @@ import { useForm, useWatch } from "react-hook-form";
 import { Link } from "react-router";
 import { z } from "zod";
 import { isBusinessAdmin } from "@/app/access";
+import { useReadOnly } from "@/app/session";
 import { useMembership } from "@/app/shell";
 import { StoreContent } from "@/app/store-page";
 import { Field } from "@/components/field";
@@ -43,9 +44,11 @@ export function AddStaffAnywherePage() {
 }
 
 function AddSomeone({ membership, stores, back }: { membership: Membership; stores: Stores; back: string }) {
+    const readOnly = useReadOnly();
     const invites = isBusinessAdmin(membership);
     const [way, setWay] = useState<"invite" | "create">(invites ? "invite" : "create");
     const [done, setDone] = useState<ReactNode>();
+    if (readOnly) return <p>You're only viewing this business, so you can't add anyone. <Link to={back} className="underline">Back to staff</Link></p>;
     if (done) {
         return (
             <div className="grid justify-items-start gap-4">

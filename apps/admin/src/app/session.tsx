@@ -33,6 +33,14 @@ export const useSessionStatus = () => {
     return useSyncExternalStore(status.subscribe, status.get);
 };
 
+// The business being viewed by a super admin, if any
+export const useViewedTenant = () => {
+    const { view } = useAdmin();
+    return useSyncExternalStore(view.subscribe, view.get);
+};
+// Whether to leave out everything that changes something
+export const useReadOnly = () => useViewedTenant() !== null;
+
 const Splash = () => (
     <div role="status" className="grid min-h-dvh place-items-center text-muted-foreground">Loading…</div>
 );
@@ -93,7 +101,8 @@ export function WithTenant() {
     const account = useAccount();
     const selected = useTenantUuid();
     const { enterTenant } = useAdmin();
-    const tenantUuid = pickTenant(account, selected, readStored("cs:last-tenant"));
+    const viewed = useViewedTenant();
+    const tenantUuid = viewed ?? pickTenant(account, selected, readStored("cs:last-tenant"));
     useEffect(() => {
         if (tenantUuid !== selected) enterTenant(tenantUuid);
     }, [tenantUuid, selected, enterTenant]);
