@@ -11,7 +11,17 @@ import { OnboardingPage } from "@/features/onboarding/onboarding-page";
 import { BoardPage } from "@/features/orders/board-page";
 import { OrderListPage } from "@/features/orders/list-page";
 import { OrderPage } from "@/features/orders/order-page";
+import { DailyClosePage } from "@/features/reconciliation/daily-close-page";
 import { RefundsPage } from "@/features/refunds/refunds-page";
+import { MenuPage } from "@/features/menu/menu-page";
+import { DrawersPage } from "@/features/drawers/drawers-page";
+import { OptionsPage } from "@/features/menu/options-page";
+import { ShiftsPage } from "@/features/shifts/shifts-page";
+import { AddStaffAnywherePage, AddStaffPage } from "@/features/staff/add-page";
+import { PersonPage } from "@/features/staff/person-page";
+import { AllStaffPage, StoreStaffPage } from "@/features/staff/staff-list";
+import { TerminalsPage } from "@/features/terminals/terminals-page";
+import { ApprovalsPage } from "@/features/time/approvals-page";
 import { SignedInOnly, SignedOutOnly, WithTenant } from "./session";
 import { Shell } from "./shell";
 
@@ -65,11 +75,23 @@ export const routes: RouteObject[] = [
                                 element: <Shell />,
                                 children: [
                                     shellPage("/overview", <OverviewPage />),
+                                    shellPage("/staff", <AllStaffPage />),
+                                    shellPage("/staff/add", <AddStaffAnywherePage />),
                                     shellPage("/s/:storeUuid", <StorePage />),
                                     shellPage("/s/:storeUuid/orders", <BoardPage />),
                                     shellPage("/s/:storeUuid/orders/:orderUuid", <OrderPage />),
                                     shellPage("/s/:storeUuid/all-orders", <OrderListPage />),
                                     shellPage("/s/:storeUuid/refunds", <RefundsPage />),
+                                    shellPage("/s/:storeUuid/drawers", <DrawersPage />),
+                                    shellPage("/s/:storeUuid/daily-close", <DailyClosePage />),
+                                    shellPage("/s/:storeUuid/menu", <MenuPage />),
+                                    shellPage("/s/:storeUuid/menu/options", <OptionsPage />),
+                                    shellPage("/s/:storeUuid/staff", <StoreStaffPage />),
+                                    shellPage("/s/:storeUuid/staff/add", <AddStaffPage />),
+                                    shellPage("/s/:storeUuid/staff/:userUuid", <PersonPage />),
+                                    shellPage("/s/:storeUuid/shifts", <ShiftsPage />),
+                                    shellPage("/s/:storeUuid/approvals", <ApprovalsPage />),
+                                    shellPage("/s/:storeUuid/tills", <TerminalsPage />),
                                 ],
                             },
                         ],

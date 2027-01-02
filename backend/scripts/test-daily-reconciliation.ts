@@ -19,6 +19,9 @@
 //      gross - refunds - provider fees (fees aren't variance), charges that
 //      land just past midnight are matched, other tenants' are ignored, a
 //      missing charge is reported.
+//   7. Missed days - the job also closes earlier days without a row, from the
+//      store's first day or 31 days back, and leaves closed ones alone; one
+//      day that fails doesn't hold up the others.
 //
 //   npx tsx scripts/test-daily-reconciliation.ts
 //
@@ -268,6 +271,46 @@ async function main() {
     const missing = await recon(report.filter((t) => t.id !== "txn_4"));
     check("charge missing at the provider is reported", missing.missingInProvider.join(), nearMidnight.payment.uuid);
     check("  ...as a discrepancy (re-run replaces the row)", `${missing.hasDiscrepancy} ${await prisma.paymentReconciliation.count({ where: { tenantUuid: ctx.tenant.uuid } })}`, "true 1");
+
+    // ── 7. Missed days ──
+    console.log("\n7. Missed days");
+    const gapStore = (label: string, createdAt: Date) => prisma.store.create({
+        data: { tenantUuid: ctx.tenant.uuid, name: `Recon ${label}`, slug: `recon-${label}-${runId}`, city: "New York", timezone: "America/New_York", createdAt },
+    });
+    const daysOf = async (storeUuid: string) =>
+        (await prisma.dailyReconciliation.findMany({ where: { storeUuid }, orderBy: { date: "asc" } })).map((r) => r.date.toISOString().slice(8, 10)).join(" ");
+    const runFor = (storeUuid: string) => DailyReconciliationJob.run(new Date("2026-10-16T06:05:00Z"), { storeUuids: [storeUuid] });
+
+    // Opened on the 10th at 22:00 local, which is the 11th in UTC
+    const gap = await gapStore("gap", ny("2026-10-10T22:00:00"));
+    await sale(ctx, { storeUuid: gap.uuid, amount: 1200, at: ny("2026-10-12T23:30:00"), method: "CASH", status: "COMPLETED" });
+    const closed = await DailyReconciliationService.reconcileStoreDay(gap.uuid, "2026-10-13", "OWNER");
+    const caughtUp = await runFor(gap.uuid);
+    check("closes the missed days, from the store's first", `${caughtUp.reconciled} ${caughtUp.failed}: ${await daysOf(gap.uuid)}`, "5 0: 10 11 12 13 14 15");
+    const missedDay = await prisma.dailyReconciliation.findUniqueOrThrow({ where: { storeUuid_date: { storeUuid: gap.uuid, date: new Date("2026-10-12T00:00:00Z") } } });
+    check("  ...a missed day's sale is on that day", missedDay.grossCollected, 1200);
+    check("  ...and in the ledger", (await ledgerOf(missedDay.uuid)).map((e) => `${e.debitAccount}>${e.creditAccount}:${e.amount}`).join(), "cash_drawer>sales:1200");
+    const untouched = await prisma.dailyReconciliation.findUniqueOrThrow({ where: { uuid: closed.uuid } });
+    check("  ...a closed day is left alone", `${untouched.reconciledBy} ${untouched.updatedAt.getTime() === closed.updatedAt.getTime()}`, "OWNER true");
+    const nothingLeft = await runFor(gap.uuid);
+    check("  ...and the next run has nothing to do", `${nothingLeft.reconciled} ${nothingLeft.skipped}`, "0 1");
+
+    const old = await gapStore("old", ny("2026-01-01T09:00:00"));
+    await runFor(old.uuid);
+    const oldRows = await prisma.dailyReconciliation.findMany({ where: { storeUuid: old.uuid }, orderBy: { date: "asc" } });
+    check("goes back 31 days at most", `${oldRows.length} from ${oldRows[0]?.date.toISOString().slice(0, 10)}`, "31 from 2026-09-15");
+
+    const flaky = await gapStore("flaky", ny("2026-10-13T09:00:00"));
+    const real = DailyReconciliationService.reconcileStoreDay;
+    DailyReconciliationService.reconcileStoreDay = async function (storeUuid, localDate, by) {
+        if (localDate === "2026-10-14") throw new Error("simulated failure");
+        return real.call(DailyReconciliationService, storeUuid, localDate, by);
+    };
+    const partly = await runFor(flaky.uuid);
+    DailyReconciliationService.reconcileStoreDay = real;
+    check("one failing day doesn't hold up the others", `${partly.reconciled} ${partly.failed}: ${await daysOf(flaky.uuid)}`, "2 1: 13 15");
+    await runFor(flaky.uuid);
+    check("  ...and is closed by the next run", await daysOf(flaky.uuid), "13 14 15");
 }
 
 let exitCode = 0;

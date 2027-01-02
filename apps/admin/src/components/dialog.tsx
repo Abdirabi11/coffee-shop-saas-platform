@@ -1,23 +1,29 @@
 import type { ReactNode } from "react";
 import { Dialog as Radix } from "radix-ui";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 // A button and the dialog it opens. The content starts afresh each time. While
 // `locked`, closing takes its own button: a stray key or click doesn't do it.
-export function Dialog({ trigger, title, open, locked = false, onOpenChange, children }: {
-    trigger: string; title: string; open: boolean; locked?: boolean; onOpenChange: (open: boolean) => void; children: ReactNode;
+// `drawer` puts it along the right edge.
+// `label` is for a trigger that says too little on its own, like "+".
+export function Dialog({ trigger, label, triggerClass, drawer = false, title, open, locked = false, onOpenChange, children }: {
+    trigger: ReactNode; label?: string; triggerClass?: string; drawer?: boolean; title: string; open: boolean; locked?: boolean; onOpenChange: (open: boolean) => void; children: ReactNode;
 }) {
     const hold = (event: Event) => { if (locked) event.preventDefault(); };
     return (
         <Radix.Root open={open} onOpenChange={onOpenChange}>
-            <Radix.Trigger asChild><Button variant="outline">{trigger}</Button></Radix.Trigger>
+            <Radix.Trigger asChild><Button variant="outline" aria-label={label} className={triggerClass}>{trigger}</Button></Radix.Trigger>
             <Radix.Portal>
                 <Radix.Overlay className="fixed inset-0 z-20 bg-black/40" />
                 <Radix.Content
                     aria-describedby={undefined}
                     onEscapeKeyDown={hold}
                     onInteractOutside={hold}
-                    className="fixed top-1/2 left-1/2 z-30 grid max-h-[90dvh] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-lg border bg-card p-6"
+                    className={cn(
+                        "fixed z-30 grid w-[calc(100%-2rem)] max-w-md gap-4 overflow-y-auto border bg-card p-6",
+                        drawer ? "inset-y-0 right-0 content-start" : "top-1/2 left-1/2 max-h-[90dvh] -translate-x-1/2 -translate-y-1/2 rounded-lg",
+                    )}
                 >
                     <Radix.Title className="text-lg font-semibold">{title}</Radix.Title>
                     {children}

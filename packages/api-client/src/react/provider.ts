@@ -62,6 +62,19 @@ export function useMyMutation<V, T>(run: (client: ApiClient, variables: V) => Pr
     });
 }
 
+// For what must not outlive the request, like a PIN: a mutation keeps what it
+// was given in the cache for as long as its component is there
+export function useUncachedTenantAction<V, T>(run: (client: ApiClient, variables: V) => Promise<T>, stale: (keys: TenantKeys) => QueryKey) {
+    const { client } = useApi();
+    const queries = useQueryClient();
+    const queryKey = stale(tenantKeys(useTenantUuid() ?? ""));
+    return async (variables: V) => {
+        const result = await run(client, variables);
+        await queries.invalidateQueries({ queryKey });
+        return result;
+    };
+}
+
 export function useTenantMutation<V, T>(run: (client: ApiClient, variables: V) => Promise<T>, stale: (keys: TenantKeys) => QueryKey, ...alsoStale: QueryKey[]) {
     return useMyMutation(run, stale(tenantKeys(useTenantUuid() ?? "")), ...alsoStale);
 }

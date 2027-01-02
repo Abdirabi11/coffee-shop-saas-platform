@@ -5,6 +5,7 @@ import { findStoreInTenant } from "../../middlewares/auth.middleware.ts";
 import { RoleAssignmentError } from "../../domain/auth/roleHierarchy.ts";
 import { staffRecordScope } from "../../domain/auth/staffAccess.ts";
 import prisma from "../../config/prisma.ts";
+import { AppError } from "../../utils/AppError.ts";
 
 // Employees clock and break only themselves: the user is always the
 // authenticated caller. A body userUuid naming someone else is rejected
@@ -205,6 +206,20 @@ export class TimeEntryController {
                 message: error.message,
             });
         }
+    }
+
+    //GET /api/staff/time-entry/pending/:storeUuid?limit=
+    static async getPendingTimeEntries(req: Request, res: Response) {
+        // checkPermission found the store in the tenant; a super admin may
+        // have skipped that
+        const store = req.store ?? (await findStoreInTenant(req, req.params.storeUuid));
+        if (!store || !req.tenant) throw new AppError(404, "STORE_NOT_FOUND", "Store not found");
+        const result = await TimeEntryService.getPendingTimeEntries({
+            tenantUuid: req.tenant.uuid,
+            storeUuid: store.uuid,
+            limit: Number(req.query.limit),
+        });
+        return res.status(200).json({ success: true, ...result });
     }
 
     //GET /api/time/user/:userUuid

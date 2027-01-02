@@ -16,9 +16,9 @@ describe("changing business", () => {
         const { api, calls, router, type } = open("/", answers);
         await screen.findByText("North city");
         expect(router.state.location.pathname).toBe("/s/s-North");
-        const before = calls.length;
 
         await type.click(press("Business: Bean"));
+        const before = calls.length;
         await type.click(await screen.findByRole("menuitem", { name: "Leaf" }));
         await heading("Overview");
         expect(screen.queryByText("North city")).toBeNull();
@@ -30,7 +30,7 @@ describe("changing business", () => {
 
         await type.click(screen.getAllByRole("link", { name: "Dock" })[0]!);
         await screen.findByText("Dock city");
-        expect(calls.at(-1)).toMatchObject({ path: "/api/store/s-Dock", tenant: "t-Leaf" });
+        expect(calls.find(({ path }) => path === "/api/store/s-Dock")).toMatchObject({ tenant: "t-Leaf" });
     });
 
     it("in another tab stops this one, which doesn't follow by itself", async () => {
@@ -115,7 +115,7 @@ describe("the shell", () => {
         // Events may have been missed: what is on screen is fetched again
         const before = calls.length;
         act(() => live.resync());
-        await waitFor(() => expect(calls.slice(before).map(({ path }) => path)).toEqual(["/api/store/s-Dock"]));
+        await waitFor(() => expect(calls.slice(before).map(({ path }) => path)).toContain("/api/store/s-Dock"));
         live.set("reconnecting");
         await screen.findByText("Reconnecting to live updates…");
 

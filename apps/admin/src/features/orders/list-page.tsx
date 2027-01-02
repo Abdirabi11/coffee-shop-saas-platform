@@ -1,4 +1,4 @@
-import { formatInStoreTz, formatMoney, type schemas, storeDayOf } from "@coffee-shop/api-client";
+import { formatInStoreTz, formatMoney, type schemas, storeClock, storeDayOf } from "@coffee-shop/api-client";
 import { type OrderFilters, useOrders } from "@coffee-shop/api-client/react";
 import { OrderStatus, OrderType } from "@coffee-shop/shared-types";
 import { Link, useSearchParams } from "react-router";
@@ -8,6 +8,7 @@ import { Field } from "@/components/field";
 import { QueryView } from "@/components/query-view";
 import { Select } from "@/components/select";
 import { Button } from "@/components/ui/button";
+import { type Column, download, fileName, money, text, toCsv } from "@/features/dashboard/csv";
 import { label, paymentLabel } from "./labels";
 
 // The filters live in the address, which anyone can edit: what isn't valid is
@@ -60,6 +61,7 @@ function OrderList({ store }: { store: Store }) {
                 {({ orders, pagination }) => orders.length === 0 ? <p>No orders match.</p> : (
                     <>
                         <OrderTable orders={orders} timezone={store.timezone} />
+                        <div><Button variant="link" onClick={() => download(fileName(store.name, "orders", status, type, search, from && `from-${from}`, to && `to-${to}`, `page-${page}`, store.timezone), toCsv(csvColumns(store.timezone, orders[0]!.currency), orders))}>Download these {orders.length} as CSV</Button></div>
                         <nav aria-label="Pages" className="flex items-center gap-3 text-sm">
                             <Button variant="outline" disabled={page <= 1} onClick={() => go(page - 1)}>Previous</Button>
                             <span>Page {pagination.page} of {pagination.totalPages}, {pagination.total} in all</span>
@@ -71,6 +73,11 @@ function OrderList({ store }: { store: Store }) {
         </>
     );
 }
+
+const csvColumns = (timezone: string, currency: string): Column<schemas.OrderRow>[] => [
+    text("Order", ({ orderNumber }) => orderNumber), text("Placed", ({ createdAt }) => Object.values(storeClock(createdAt, timezone)).join(" ")), text("Type", ({ orderType }) => label(orderType)),
+    text("Customer", ({ customerName }) => customerName ?? ""), text("Status", ({ status }) => label(status)), text("Payment", ({ payments }) => (payments[0] ? paymentLabel(payments[0].status) : "None")), money("Total", currency, ({ totalAmount }) => totalAmount),
+];
 
 const cell = "border-b px-3 py-2 text-left";
 function OrderTable({ orders, timezone }: { orders: schemas.OrderRow[]; timezone: string }) {

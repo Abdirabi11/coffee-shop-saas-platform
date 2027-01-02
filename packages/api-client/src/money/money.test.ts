@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { changeDue, quickCashSuggestions } from "./cash.ts";
-import { formatMoney, parseMoneyInput } from "./money.ts";
+import { decimalMoney, formatMoney, parseMoneyInput } from "./money.ts";
 
 describe("formatMoney", () => {
     it.each([
@@ -21,6 +21,12 @@ describe("formatMoney", () => {
     it.each([4.5, Number.NaN, Infinity])("refuses %d", (amount) => {
         expect(() => formatMoney(amount, "USD")).toThrow(RangeError);
     });
+});
+
+it("decimalMoney writes plain decimals for files", () => {
+    expect([0, 5, 450, -1250, -5, 123456789].map((minor) => decimalMoney(minor, "USD"))).toEqual(["0.00", "0.05", "4.50", "-12.50", "-0.05", "1234567.89"]);
+    expect(decimalMoney(450, "JPY")).toBe("450");
+    expect(() => decimalMoney(4.5, "USD")).toThrow(RangeError);
 });
 
 describe("parseMoneyInput", () => {

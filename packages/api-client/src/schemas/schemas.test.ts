@@ -1,6 +1,6 @@
 import { StoreRole } from "@coffee-shop/shared-types";
 import { describe, expect, it } from "vitest";
-import { invitations, inviteBody, loginResult, me, setHoursBody, zDecimal, zMinor, zOpenEnum, zTime } from "./index.ts";
+import { clockedIn, invitations, inviteBody, loginResult, me, setHoursBody, staffProfile, zDecimal, zMinor, zOpenEnum, zTime } from "./index.ts";
 
 describe("shared pieces", () => {
     it("money is a whole number, never text", () => {
@@ -46,6 +46,14 @@ describe("answers", () => {
         expect(answer.memberships).toEqual([membership]);
     });
 
+    it("who is clocked in comes without their pay", () => {
+        const entry = { uuid: "e1", userUuid: "u1", clockInAt: "2027-01-01T09:00:00.000Z", payRate: 1500, clockInLat: 2.04, breakEntries: [] };
+        expect(clockedIn.parse({ success: true, entries: [entry] })).toEqual([{ userUuid: "u1", clockInAt: entry.clockInAt, onBreak: false }]);
+    });
+    it("someone who has left has no membership", () => {
+        const person = { uuid: "u1", firstName: "Cy", lastName: "Lee", email: null, phoneNumber: "+12025550100", employmentStatus: "ACTIVE", hireDate: null, hasPin: true };
+        expect(staffProfile.parse({ success: true, profile: { ...person, tenantUsers: [], userStores: [] } })).toEqual({ ...person, member: undefined, stores: [] });
+    });
     it("an invitation never carries its token on", () => {
         const invitation = { uuid: "i1", email: "a@b.co", role: "STAFF", storeRole: "CASHIER", status: "PENDING", expiresAt: "2027-01-05T00:00:00.000Z", createdAt: "2026-12-29T00:00:00.000Z" };
         expect(invitations.parse({ success: true, data: [{ ...invitation, storeAccess: ["s1"], token: "hash" }] })).toEqual([{ ...invitation, storeUuids: ["s1"] }]);

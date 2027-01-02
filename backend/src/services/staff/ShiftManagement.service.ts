@@ -4,6 +4,11 @@ import { logWithContext } from "../../infrastructure/observability/Logger.ts";
 import { EventBus } from "../../events/eventBus.ts";
 import { invalidateCache, withCache } from "../../infrastructure/cache/cache.ts";
 import { MetricsService } from "../../infrastructure/observability/MetricsService.ts";
+import { DailyReconciliationService } from "../payment/DailyReconciliation.service.ts";
+import { AppError } from "../../utils/AppError.ts";
+import { storeLocalTime } from "../../utils/date.ts";
+
+const shiftConflict = () => new AppError(409, "SHIFT_CONFLICT", "Staff member already has a shift at this time");
 
 export class ShiftManagementService {
   
@@ -31,7 +36,7 @@ export class ShiftManagementService {
             });
 
             if (!userStore || !userStore.isActive) {
-                throw new Error("STAFF_NO_STORE_ACCESS");
+                throw new AppError(409, "STAFF_NO_STORE_ACCESS", "This person isn't assigned to that store");
             };
 
             // Check for conflicts
@@ -42,7 +47,7 @@ export class ShiftManagementService {
             });
 
             if (conflicts.length > 0) {
-                throw new Error("SHIFT_CONFLICT_EXISTS");
+                throw shiftConflict();
             };
 
             // Calculate required breaks based on shift length
@@ -86,7 +91,6 @@ export class ShiftManagementService {
             });
 
             // Invalidate cache
-            await invalidateCache(`shifts:store:${input.storeUuid}:${dayjs(input.scheduledStart).format("YYYY-MM-DD")}`);
             await invalidateCache(`shifts:user:${input.userUuid}:*`);
 
             // Emit event
@@ -106,64 +110,67 @@ export class ShiftManagementService {
         }
     }
 
-    //Get shifts for a store on a specific date (for offline caching)
+    private static async storeTimezone(storeUuid: string) {
+        const store = await prisma.store.findUniqueOrThrow({ where: { uuid: storeUuid }, select: { timezone: true } });
+        return DailyReconciliationService.safeTimezone(store.timezone);
+    }
+
+    // The shifts that start on a calendar day at the store, YYYY-MM-DD (today
+    // there without one): its midnight to midnight, whatever the server's
+    // clock, so 23 or 25 hours when the clocks change.
     static async getStoreShifts(input: {
         storeUuid: string;
-        date: Date;
+        date?: string;
     }) {
-        const cacheKey = `shifts:store:${input.storeUuid}:${dayjs(input.date).format("YYYY-MM-DD")}`;
+        const timezone = await this.storeTimezone(input.storeUuid);
+        const { start, end } = DailyReconciliationService.localDayWindow(
+            timezone,
+            input.date ?? storeLocalTime(new Date(), timezone).date
+        );
 
-        return withCache(cacheKey, 300, async () => {
-            const startOfDay = dayjs(input.date).startOf("day").toDate();
-            const endOfDay = dayjs(input.date).endOf("day").toDate();
-
-            const shifts = await prisma.shift.findMany({
-                where: {
-                    storeUuid: input.storeUuid,
-                    scheduledStart: {
-                        gte: startOfDay,
-                        lte: endOfDay,
-                    },
-                    status: { notIn: ["CANCELLED"] },
-                },
-                include: {
-                    user: {
-                        select: {
-                            uuid: true,
-                            firstName: true,
-                            lastName: true,
-                            profilePhoto: true,
-                        },
-                    },
-                    timeEntry: {
-                        select: {
-                            uuid: true,
-                            clockInAt: true,
-                            clockOutAt: true,
-                            hoursWorked: true,
-                        },
+        const shifts = await prisma.shift.findMany({
+            where: {
+                storeUuid: input.storeUuid,
+                scheduledStart: { gte: start, lt: end },
+                status: { notIn: ["CANCELLED"] },
+            },
+            include: {
+                user: {
+                    select: {
+                        uuid: true,
+                        firstName: true,
+                        lastName: true,
+                        profilePhoto: true,
                     },
                 },
-                orderBy: { scheduledStart: "asc" },
-            });
-
-            return shifts.map((shift) => ({
-                uuid: shift.uuid,
-                userUuid: shift.userUuid,
-                firstName: shift.user.firstName,
-                lastName: shift.user.lastName,
-                profilePhoto: shift.user.profilePhoto,
-                role: shift.role,
-                scheduledStart: shift.scheduledStart,
-                scheduledEnd: shift.scheduledEnd,
-                status: shift.status,
-                actualStart: shift.actualStart,
-                actualEnd: shift.actualEnd,
-                requiredBreaks: shift.requiredBreaks,
-                breakDuration: shift.breakDuration,
-                timeEntry: shift.timeEntry,
-            }));
+                timeEntry: {
+                    select: {
+                        uuid: true,
+                        clockInAt: true,
+                        clockOutAt: true,
+                        hoursWorked: true,
+                    },
+                },
+            },
+            orderBy: { scheduledStart: "asc" },
         });
+
+        return shifts.map((shift) => ({
+            uuid: shift.uuid,
+            userUuid: shift.userUuid,
+            firstName: shift.user.firstName,
+            lastName: shift.user.lastName,
+            profilePhoto: shift.user.profilePhoto,
+            role: shift.role,
+            scheduledStart: shift.scheduledStart,
+            scheduledEnd: shift.scheduledEnd,
+            status: shift.status,
+            actualStart: shift.actualStart,
+            actualEnd: shift.actualEnd,
+            requiredBreaks: shift.requiredBreaks,
+            breakDuration: shift.breakDuration,
+            timeEntry: shift.timeEntry,
+        }));
     }
 
     // stores undefined = every store in the tenant
@@ -229,15 +236,22 @@ export class ShiftManagementService {
 
         // If rescheduling, check for conflicts
         if (input.scheduledStart || input.scheduledEnd) {
+            const scheduledStart = input.scheduledStart || shift.scheduledStart;
+            const scheduledEnd = input.scheduledEnd || shift.scheduledEnd;
+            if (scheduledEnd <= scheduledStart) {
+                throw new AppError(400, "VALIDATION_ERROR", "A shift has to end after it starts", [
+                    { field: "scheduledEnd", message: "A shift has to end after it starts" },
+                ]);
+            }
             const conflicts = await this.checkShiftConflicts({
                 userUuid: shift.userUuid,
-                scheduledStart: input.scheduledStart || shift.scheduledStart,
-                scheduledEnd: input.scheduledEnd || shift.scheduledEnd,
+                scheduledStart,
+                scheduledEnd,
                 excludeShiftUuid: input.shiftUuid,
             });
 
             if (conflicts.length > 0) {
-                throw new Error("SHIFT_CONFLICT_EXISTS");
+                throw shiftConflict();
             }
         };
 
@@ -253,7 +267,6 @@ export class ShiftManagementService {
         });
 
         // Invalidate cache
-        await invalidateCache(`shifts:store:${shift.storeUuid}:${dayjs(shift.scheduledStart).format("YYYY-MM-DD")}`);
         await invalidateCache(`shifts:user:${shift.userUuid}:*`);
 
         return updated;
@@ -286,7 +299,6 @@ export class ShiftManagementService {
         });
 
         // Invalidate cache
-        await invalidateCache(`shifts:store:${shift.storeUuid}:${dayjs(shift.scheduledStart).format("YYYY-MM-DD")}`);
         await invalidateCache(`shifts:user:${shift.userUuid}:*`);
 
         // Emit event
@@ -395,38 +407,13 @@ export class ShiftManagementService {
         scheduledEnd: Date;
         excludeShiftUuid?: string;
     }) {
+        // They overlap when each starts before the other ends. One that starts
+        // as another ends doesn't.
         const where: any = {
             userUuid: input.userUuid,
             status: { notIn: ["CANCELLED"] },
-            OR: [
-                {
-                    // New shift starts during existing shift
-                    scheduledStart: {
-                        lte: input.scheduledStart,
-                    },
-                    scheduledEnd: {
-                        gte: input.scheduledStart,
-                    },
-                },
-                {
-                    // New shift ends during existing shift
-                    scheduledStart: {
-                        lte: input.scheduledEnd,
-                    },
-                    scheduledEnd: {
-                        gte: input.scheduledEnd,
-                    },
-                },
-                {
-                    // New shift completely contains existing shift
-                    scheduledStart: {
-                        gte: input.scheduledStart,
-                    },
-                    scheduledEnd: {
-                        lte: input.scheduledEnd,
-                    },
-                },
-            ],
+            scheduledStart: { lt: input.scheduledEnd },
+            scheduledEnd: { gt: input.scheduledStart },
         };
 
         if (input.excludeShiftUuid) {
@@ -457,36 +444,23 @@ export class ShiftManagementService {
         return shift;
     }
 
+    // The day's shifts by the part of it they start in, on the store's clock:
+    // morning from 06:00, afternoon from 14:00, evening from 22:00 to 06:00
     static async getShiftCoverage(input: {
         storeUuid: string;
-        date: Date;
+        date: string;
     }) {
-        const shifts = await this.getStoreShifts({
-            storeUuid: input.storeUuid,
-            date: input.date,
+        const [timezone, shifts] = await Promise.all([this.storeTimezone(input.storeUuid), this.getStoreShifts(input)]);
+        const startingBetween = (from: string, to: string) => shifts.filter(({ scheduledStart }) => {
+            const { time } = storeLocalTime(scheduledStart, timezone);
+            return time >= from && time < to;
         });
 
-        // Define shift periods
-        const morning = { start: 6, end: 14 }; // 6 AM - 2 PM
-        const afternoon = { start: 14, end: 22 }; // 2 PM - 10 PM
-        const evening = { start: 22, end: 6 }; // 10 PM - 6 AM (next day)
-
-        const coverage = {
-            morning: shifts.filter((s) => {
-                const hour = dayjs(s.scheduledStart).hour();
-                return hour >= morning.start && hour < morning.end;
-            }),
-            afternoon: shifts.filter((s) => {
-                const hour = dayjs(s.scheduledStart).hour();
-                return hour >= afternoon.start && hour < afternoon.end;
-            }),
-            evening: shifts.filter((s) => {
-                const hour = dayjs(s.scheduledStart).hour();
-                return hour >= evening.start || hour < evening.end;
-            }),
+        return {
+            morning: startingBetween("06:00", "14:00"),
+            afternoon: startingBetween("14:00", "22:00"),
+            evening: [...startingBetween("00:00", "06:00"), ...startingBetween("22:00", "24:00")],
         };
-
-        return coverage;
     }
 
 }

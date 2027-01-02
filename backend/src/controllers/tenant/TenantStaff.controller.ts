@@ -11,8 +11,11 @@ import {
     assertCanAssignTenantRole,
     assertCanModifyTenantMember,
     assertStoreInTenant,
+    callerTenantRank,
     findTenantMember,
 } from "../../domain/auth/roleHierarchy.ts";
+
+const TENANT_ADMIN_RANK = 2;
 
 const roleErrorResponse = (res: Response, error: RoleAssignmentError) =>
     res.status(error.status).json({ success: false, error: error.code });
@@ -26,6 +29,9 @@ export class TenantStaffController {
  
             const staff = await prisma.tenantUser.findMany({
                 where: { tenantUuid, isActive: true },
+                // Pay is for the owner and tenant admins, as in the staff
+                // profile, whoever else the route may let in
+                omit: { payRate: callerTenantRank(req) < TENANT_ADMIN_RANK },
                 include: {
                     user: {
                         select: {

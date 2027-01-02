@@ -8,6 +8,10 @@ type Membership = schemas.Membership;
 // Sees the business as a whole
 export const isTenantWide = ({ isOwner, role }: Membership) => isOwner || role === "TENANT_ADMIN" || role === "REGIONAL_MANAGER";
 
+// Runs all of it. Regional managers see the business, but have no say in who
+// works there beyond the stores they are assigned to.
+export const isBusinessAdmin = ({ isOwner, role }: Membership) => isOwner || role === "TENANT_ADMIN";
+
 // Cashiers, baristas and kitchen staff work in the POS app
 const OFFICE_ROLES = ["ADMIN", "MANAGER", "STORE_MANAGER", "SHIFT_SUPERVISOR"];
 export const officeStores = ({ stores }: Membership) => stores.filter(({ role }) => OFFICE_ROLES.includes(role));

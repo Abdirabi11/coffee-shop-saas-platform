@@ -144,11 +144,13 @@ export class ApprovalRequestService {
 
         switch (approvalType) {
             case "LATE_CLOCK_IN":
-                await this.approveLateClockIn(tenantUuid, requestData, approvedBy);
+                await this.approveHours(tenantUuid, requestData, approvedBy);
                 break;
 
             case "MISSED_CLOCK_OUT":
-                await this.approveMissedClockOut(requestData);
+                // An offline clock-out that matched no clock-in has no entry,
+                // so there are no hours to approve: it is only acknowledged
+                if (requestData?.timeEntryUuid) await this.approveHours(tenantUuid, requestData, approvedBy);
                 break;
 
             case "CASH_VARIANCE":
@@ -174,18 +176,13 @@ export class ApprovalRequestService {
         }
     }
 
-    private static async approveLateClockIn(tenantUuid: string, data: any, approvedBy: string) {
+    private static async approveHours(tenantUuid: string, data: any, approvedBy: string) {
         const { TimeEntryService } = await import("./TimeEntry.service.ts");
         await TimeEntryService.approveTimeEntry({
             tenantUuid,
             timeEntryUuid: data.timeEntryUuid,
             approvedBy,
         });
-    }
-
-    private static async approveMissedClockOut(data: any) {
-        // Create manual time entry or adjust existing one
-        logWithContext("info", "[Approval] Missed clock-out approved", data);
     }
 
     private static async approveCashVariance(tenantUuid: string, data: any, approvedBy: string) {

@@ -3,6 +3,7 @@ import { ShiftManagementService } from "../../services/staff/ShiftManagement.ser
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
 import { RoleAssignmentError } from "../../domain/auth/roleHierarchy.ts";
 import { staffRecordScope } from "../../domain/auth/staffAccess.ts";
+import { AppError } from "../../utils/AppError.ts";
 
 const SWAP_ERRORS: Record<string, number> = {
     VALIDATION_ERROR: 400,
@@ -53,12 +54,7 @@ export class ShiftManagementController {
                 error: error.message,
             });
 
-            if (error.message === "SHIFT_CONFLICT_EXISTS") {
-                return res.status(409).json({
-                    error: "SHIFT_CONFLICT",
-                    message: "Staff member already has a shift at this time",
-                });
-            }
+            if (error instanceof AppError) throw error;
 
             return res.status(500).json({
                 error: "INTERNAL_SERVER_ERROR",
@@ -73,16 +69,9 @@ export class ShiftManagementController {
             const { storeUuid } = req.params;
             const { date } = req.query;
 
-            if (!date) {
-                return res.status(400).json({
-                error: "VALIDATION_ERROR",
-                message: "Date is required",
-                });
-            }
-
             const shifts = await ShiftManagementService.getStoreShifts({
                 storeUuid,
-                date: new Date(date as string),
+                date: String(date),
             });
 
             return res.status(200).json({
@@ -160,6 +149,7 @@ export class ShiftManagementController {
             if (error.message === "SHIFT_NOT_FOUND") {
                 return res.status(404).json({ error: "SHIFT_NOT_FOUND", message: "Shift not found" });
             }
+            if (error instanceof AppError) throw error;
             return res.status(500).json({
                 error: "INTERNAL_SERVER_ERROR",
                 message: error.message,
@@ -260,16 +250,9 @@ export class ShiftManagementController {
             const { storeUuid } = req.params;
             const { date } = req.query;
 
-            if (!date) {
-                return res.status(400).json({
-                error: "VALIDATION_ERROR",
-                message: "Date is required",
-                });
-            };
-
             const coverage = await ShiftManagementService.getShiftCoverage({
                 storeUuid,
-                date: new Date(date as string),
+                date: String(date),
             });
 
             return res.status(200).json({

@@ -669,6 +669,39 @@ export class TimeEntryService {
         });
     }
 
+    // Hours at a store that wait for approval, oldest first, with what is
+    // needed to decide. No pay and no coordinates.
+    static async getPendingTimeEntries(input: { tenantUuid: string; storeUuid: string; limit: number }) {
+        const where = { tenantUuid: input.tenantUuid, storeUuid: input.storeUuid, requiresApproval: true };
+        const [entries, total] = await Promise.all([
+            prisma.timeEntry.findMany({
+                where,
+                select: {
+                    uuid: true,
+                    userUuid: true,
+                    clockInAt: true,
+                    clockOutAt: true, // null: still clocked in
+                    hoursWorked: true,
+                    breakMinutes: true,
+                    approvalReason: true,
+                    syncedAt: true, // set when it was recorded offline
+                    syncConflict: true,
+                    conflictReason: true,
+                    user: { select: { firstName: true, lastName: true } },
+                    breakEntries: {
+                        select: { uuid: true, breakStart: true, breakEnd: true, breakType: true },
+                        orderBy: { breakStart: "asc" },
+                    },
+                    shift: { select: { scheduledStart: true, scheduledEnd: true } },
+                },
+                orderBy: [{ clockInAt: "asc" }, { uuid: "asc" }],
+                take: input.limit,
+            }),
+            prisma.timeEntry.count({ where }),
+        ]);
+        return { entries, total };
+    }
+
     //Get time entries for user (for payroll)
     // storeUuids limits the result to those stores (undefined = every store in
     // the tenant). Pay (payRate snapshot, totalPay) only when includePay.

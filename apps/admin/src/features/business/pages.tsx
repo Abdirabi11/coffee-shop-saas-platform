@@ -1,11 +1,13 @@
 import { useEffect } from "react";
 import { useStore, useTenantUuid } from "@coffee-shop/api-client/react";
 import { Link, Navigate, useParams } from "react-router";
-import { canReadStore, isTenantWide, officeStores, startPath } from "@/app/access";
+import { canManageStore, canReadStore, isBusinessAdmin, isTenantWide, officeStores, startPath } from "@/app/access";
 import { useAccount } from "@/app/session";
 import { BusinessList, SignedInFooter, useMembership } from "@/app/shell";
 import { Content, Page } from "@/components/page";
 import { NoAccess, QueryView } from "@/components/query-view";
+import { StoreDashboard } from "@/features/dashboard/store-dashboard";
+import { TenantDashboard } from "@/features/dashboard/tenant-dashboard";
 import { SetupChecklist } from "@/features/onboarding/checklist";
 import { OwnerStart } from "@/features/onboarding/onboarding-page";
 import { readStored, store as remember } from "@/lib/storage";
@@ -55,6 +57,7 @@ export function OverviewPage() {
     return (
         <Content title="Overview">
             {settingUp && <SetupChecklist />}
+            {isBusinessAdmin(membership) && <TenantDashboard business={membership.tenant.name} />}
             {stores.length === 0 && <p>There are no stores yet.</p>}
             <ul className="grid gap-2">
                 {stores.map(({ uuid, name }) => <li key={uuid}><Link to={`/s/${uuid}`} className="underline">{name}</Link></li>)}
@@ -74,20 +77,23 @@ export function StorePage() {
     // Keyed: another store is another page
     return (
         <Content key={store.uuid} title={store.name}>
-            {canReadStore(membership, store.uuid) ? <StoreDetails storeUuid={store.uuid} /> : <p>You're a shift supervisor here.</p>}
+            {canReadStore(membership, store.uuid) ? <StoreDetails storeUuid={store.uuid} managed={canManageStore(membership, store.uuid)} /> : <p>You're a shift supervisor here.</p>}
         </Content>
     );
 }
 
-function StoreDetails({ storeUuid }: { storeUuid: string }) {
+function StoreDetails({ storeUuid, managed }: { storeUuid: string; managed: boolean }) {
     return (
         <QueryView query={useStore(storeUuid)}>
-            {({ city, address, timezone, status, isOpen }) => (
-                <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2">
-                    <dt className="text-muted-foreground">Now</dt><dd>{status !== "ACTIVE" ? "Closed for business" : isOpen ? "Open" : "Closed"}</dd>
-                    <dt className="text-muted-foreground">Address</dt><dd>{[address, city].filter(Boolean).join(", ")}</dd>
-                    <dt className="text-muted-foreground">Time zone</dt><dd>{timezone}</dd>
-                </dl>
+            {(store) => (
+                <>
+                    {managed && <StoreDashboard store={store} />}
+                    <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2">
+                        <dt className="text-muted-foreground">Now</dt><dd>{store.status !== "ACTIVE" ? "Closed for business" : store.isOpen ? "Open" : "Closed"}</dd>
+                        <dt className="text-muted-foreground">Address</dt><dd>{[store.address, store.city].filter(Boolean).join(", ")}</dd>
+                        <dt className="text-muted-foreground">Time zone</dt><dd>{store.timezone}</dd>
+                    </dl>
+                </>
             )}
         </QueryView>
     );

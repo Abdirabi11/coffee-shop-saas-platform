@@ -42,17 +42,53 @@ const MESSAGES: Record<string, string> = {
     REFUND_NOT_PENDING_APPROVAL: "Someone else already decided on this refund.",
     REFUND_ALREADY_DECIDED: "Someone else already decided on this refund.",
     REFUND_NOT_PAYABLE: "This refund was already paid back or withdrawn. Don't pay it again.",
+    TARGET_ROLE_TOO_HIGH: "You can only change people whose role is below yours.",
+    ROLE_NOT_ASSIGNABLE: "You can only give roles below your own.",
+    CANNOT_MODIFY_SELF: "You can't change this for yourself. Ask someone above you.",
+    STORE_ACCESS_NOT_FOUND: "They don't work at this store any more.",
+    STAFF_NOT_FOUND: "This person isn't part of this business.",
+    PAY_RATE_NOT_ALLOWED: "Only the owner or a business admin can change pay.",
+    INVITATION_NOT_FOUND: "This invitation was already accepted or withdrawn.",
+    INVITE_FAILED: "The invitation couldn't be emailed. If it is listed as not accepted yet, withdraw it, then try again.",
+    TIME_ENTRY_NOT_FOUND: "These hours aren't there any more.",
+    TIME_ENTRY_SELF_APPROVE: "These are your own hours, so someone else has to approve them.",
+    APPROVAL_SELF: "This is your own request, so someone else has to decide.",
+    APPROVAL_NOT_PENDING: "Someone else already decided on this.",
+    APPROVAL_NOT_FOUND: "This request isn't there any more.",
+    VARIANCE_SELF_APPROVE: "This was your own drawer, so someone else has to sign it off.",
+    DRAWER_NOT_RECONCILING: "Someone else already signed off this drawer.",
+    DRAWER_ALREADY_COUNTED: "Someone else already counted this drawer.",
+    DRAWER_NOT_FOUND: "This drawer isn't there any more.",
+    RECONCILIATION_NOT_FOUND: "This day's closing isn't there any more.",
+    SHIFT_CONFLICT: "They already have a shift at that time, here or at another store.",
+    SHIFT_NOT_FOUND: "This shift isn't there any more.",
+    STAFF_NO_STORE_ACCESS: "They don't work at this store any more.",
+    DUPLICATE_PRODUCT: "Another product at this store has this SKU.",
+    DUPLICATE_CATEGORY: "There's already a category with this name.",
+    CATEGORY_NOT_IN_STORE: "That category isn't there any more. Choose another.",
+    CATEGORY_NOT_FOUND: "This category isn't there any more.",
+    CATEGORY_HAS_PRODUCTS: "There are still products in it, perhaps hidden ones. Move them to another category first.",
+    CATEGORY_ORDER_MISMATCH: "Someone else added or deleted a category. Look at the list again, then move it.",
+    PRODUCT_NOT_FOUND: "This product isn't there any more.",
+    OPTION_GROUP_NOT_FOUND: "This option group isn't there any more.",
+    OPTION_NOT_FOUND: "This option isn't there any more.",
+    INVALID_SELECTION_RANGE: "The least can't be more than the most.",
+    UPLOADS_NOT_CONFIGURED: "Images can't be added yet: this server has no image storage.",
+    IMAGE_REFUSED: "The image wasn't accepted. It may be damaged: try another one.",
+    IMAGE_STORAGE_FAILED: "The image storage didn't take it. Nothing is wrong with your image: try later, or tell whoever runs this server.",
+    TERMINAL_NOT_FOUND: "This till isn't there any more.",
     NO_OPEN_DRAWER: "That drawer was closed. Choose another.",
     INSUFFICIENT_DRAWER_CASH: "There isn't enough cash in that drawer. Choose another.",
     IDEMPOTENCY_IN_PROGRESS: "The first try is still being worked on. Try again in a moment.",
     MAINTENANCE_MODE: "We're doing maintenance. Try again in a few minutes.",
 };
 
+// `messages` is for a page where a code means something else.
 // requestId only with the fallback: a known message says all there is to say
-export function describeError(error: unknown): { message: string; requestId?: string } {
+export function describeError(error: unknown, messages: Record<string, string> = {}): { message: string; requestId?: string } {
     if (error instanceof NetworkError) return { message: "Can't reach the server. Check your connection and try again." };
     if (error instanceof ApiError) {
-        const message = MESSAGES[error.code];
+        const message = messages[error.code] ?? MESSAGES[error.code];
         return message ? { message } : { message: "Something went wrong. Try again.", requestId: error.requestId };
     }
     return { message: "Something went wrong. Try again." };

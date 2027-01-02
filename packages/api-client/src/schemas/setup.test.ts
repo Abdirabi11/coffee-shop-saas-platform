@@ -19,12 +19,12 @@ describe("plans", () => {
 });
 
 it("an option group says how many products have it", () => {
-    const group = { uuid: "g", name: "Size", isActive: true, options: [{ uuid: "o", name: "Large", extraCost: 100 }] };
+    const group = { uuid: "g", name: "Size", isActive: true, selectionType: "SINGLE", minSelections: 1, maxSelections: null, options: [{ uuid: "o", name: "Large", extraCost: 100, order: 0, isActive: true, isAvailable: true }] };
     expect(optionGroups.parse({ success: true, optionGroups: [{ ...group, _count: { productLinks: 3 } }] })).toEqual([{ ...group, productCount: 3 }]);
 });
 
 it("terminals come out of their wrapper", () => {
-    const till = { uuid: "t", name: "Till 1", revokedAt: null };
+    const till = { uuid: "t", name: "Till 1", lastSeenAt: null, revokedAt: null, createdAt: "2027-01-01T09:00:00.000Z" };
     expect(terminals.parse({ success: true, data: { terminals: [till] } })).toEqual([till]);
 });
 

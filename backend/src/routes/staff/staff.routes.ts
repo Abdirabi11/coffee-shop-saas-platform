@@ -20,7 +20,15 @@ import { PayrollExportController } from "../../controllers/staff/PayrollExport.c
 import { LaborCostTrackingController } from "../../controllers/staff/LaborCostTracking.controller.ts";
 import { BreakEnforcementController } from "../../controllers/staff/BreakEnforcement.controller.ts";
 import { validateZod } from "../../middlewares/validateZod.ts";
-import { updateStaffSchema } from "../../validators/staff.validator.ts";
+import {
+    createShiftSchema,
+    createStaffSchema,
+    pendingTimeEntriesSchema,
+    shiftDaySchema,
+    updateShiftSchema,
+    updateStaffSchema,
+    updateStoreRoleSchema,
+} from "../../validators/staff.validator.ts";
 
 const router = express.Router();
  
@@ -34,6 +42,7 @@ router.use(requireTenantContext);
 router.post(
   "/",
   checkAnyPermission(["staff.create", "staff.manage"]),
+  validateZod(createStaffSchema),
   StaffManagementController.createStaff
 );
  
@@ -47,15 +56,25 @@ router.post(
   StaffManagementController.grantStoreAccess
 );
  
+// Changes the role of someone already assigned to the store
+router.patch(
+  "/:userUuid/store-access/:storeUuid",
+  checkPermission("staff.manage"),
+  validateZod(updateStoreRoleSchema),
+  StaffManagementController.updateStoreRole
+);
+ 
 router.delete(
   "/:userUuid/store-access/:storeUuid",
   checkPermission("staff.manage"),
   StaffManagementController.revokeStoreAccess
 );
  
+// ADMIN covers owners and tenant admins, MANAGER covers STORE_MANAGER. The
+// handler also wants them to outrank the person.
 router.post(
   "/:userUuid/reset-pin",
-  checkStoreRole(["STORE_MANAGER", "SHIFT_SUPERVISOR"]),
+  checkStoreRole(["SHIFT_SUPERVISOR", "MANAGER", "ADMIN"]),
   StaffManagementController.resetPin
 );
  
@@ -83,6 +102,14 @@ router.get(
   TimeEntryController.getActiveTimeEntries
 );
  
+// Hours at the store that wait for somebody to approve them, without the pay
+router.get(
+  "/time-entry/pending/:storeUuid",
+  checkPermission("time_entry.read"),
+  validateZod(pendingTimeEntriesSchema, "query"),
+  TimeEntryController.getPendingTimeEntries
+);
+ 
 // Access is checked in the handler (tenant member; the user themselves, a
 // tenant admin, or time_entry.read / payroll.read at the entries' stores).
 // Pay only to the user themselves and tenant admins.
@@ -105,18 +132,21 @@ router.post(
 router.post(
   "/shifts",
   checkPermission("shift.create"),
+  validateZod(createShiftSchema),
   ShiftManagementController.createShift
 );
  
 router.get(
   "/shifts/store/:storeUuid",
   checkPermission("shift.read"),
+  validateZod(shiftDaySchema, "query"),
   ShiftManagementController.getStoreShifts
 );
  
 router.get(
   "/shifts/coverage/:storeUuid",
   checkPermission("shift.read"),
+  validateZod(shiftDaySchema, "query"),
   ShiftManagementController.getShiftCoverage
 );
  
@@ -129,6 +159,7 @@ router.get("/shifts/user/:userUuid", ShiftManagementController.getUserShifts);
 router.patch(
   "/shifts/:shiftUuid",
   checkPermission("shift.update", storeOf.record("shift", "shiftUuid")),
+  validateZod(updateShiftSchema),
   ShiftManagementController.updateShift
 );
  
@@ -202,7 +233,7 @@ router.post("/offline/sync-orders", SyncController.syncOrders);
  
 router.get(
   "/approvals/pending/:storeUuid",
-  checkStoreRole(["STORE_MANAGER", "SHIFT_SUPERVISOR"]),
+  checkStoreRole(["SHIFT_SUPERVISOR", "MANAGER", "ADMIN"]),
   ApprovalRequestController.getPendingRequests
 );
  

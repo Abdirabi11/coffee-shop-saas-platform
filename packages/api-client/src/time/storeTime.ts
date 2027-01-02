@@ -76,6 +76,21 @@ export function storeDayOf(date: string, tz: Zone): StoreDay {
     return { date, start: new Date(startOfDay(midnight, tz)), end: new Date(startOfDay(midnight + DAY, tz)) };
 }
 
+// What the store's clock shows at an instant
+export function storeClock(instant: Instant, tz: Zone): { date: string; time: string } {
+    const wall = new Date(wallClock(toDate(instant).getTime(), tz)).toISOString();
+    return { date: wall.slice(0, 10), time: wall.slice(11, 16) };
+}
+
+// The instant the store's clock shows a date (YYYY-MM-DD) and time (HH:mm).
+// Null when it never does, as the clocks skip it going forward. A time that
+// comes twice, as they go back, is the first of the two.
+export function storeInstant(date: string, time: string, tz: Zone): Date | null {
+    const wall = toDate(`${date}T${time}:00Z`).getTime();
+    const exact = [wall - DAY, wall + DAY].map((at) => wall - (wallClock(at, tz) - at)).filter((at) => wallClock(at, tz) === wall);
+    return exact.length > 0 ? new Date(Math.min(...exact)) : null;
+}
+
 export function formatInStoreTz(
     instant: Instant,
     tz: Zone,
