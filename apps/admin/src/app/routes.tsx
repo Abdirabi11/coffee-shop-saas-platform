@@ -12,6 +12,7 @@ import { BoardPage } from "@/features/orders/board-page";
 import { OrderListPage } from "@/features/orders/list-page";
 import { OrderPage } from "@/features/orders/order-page";
 import { RefundsPage } from "@/features/refunds/refunds-page";
+import { MenuPage } from "@/features/menu/menu-page";
 import { ShiftsPage } from "@/features/shifts/shifts-page";
 import { AddStaffAnywherePage, AddStaffPage } from "@/features/staff/add-page";
 import { PersonPage } from "@/features/staff/person-page";
@@ -78,6 +79,7 @@ export const routes: RouteObject[] = [
                                     shellPage("/s/:storeUuid/orders/:orderUuid", <OrderPage />),
                                     shellPage("/s/:storeUuid/all-orders", <OrderListPage />),
                                     shellPage("/s/:storeUuid/refunds", <RefundsPage />),
+                                    shellPage("/s/:storeUuid/menu", <MenuPage />),
                                     shellPage("/s/:storeUuid/staff", <StoreStaffPage />),
                                     shellPage("/s/:storeUuid/staff/add", <AddStaffPage />),
                                     shellPage("/s/:storeUuid/staff/:userUuid", <PersonPage />),

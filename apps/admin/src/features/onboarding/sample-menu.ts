@@ -25,12 +25,13 @@ const SIZE = { name: "Size", options: [{ name: "Small", extraCost: 0 }, { name: 
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 const find = <T extends { name: string }>(list: readonly T[], name: string) => list.find((entry) => same(entry.name, name));
-const findItem = (categories: readonly schemas.CategoryListItem[], category: string, item: string) => find(find(categories, category)?.products ?? [], item);
+type Listed = ReadonlyArray<{ name: string; products: ReadonlyArray<{ name: string }> }>;
+const findItem = <T extends { name: string }>(categories: ReadonlyArray<{ name: string; products: readonly T[] }>, category: string, item: string) => find(find(categories, category)?.products ?? [], item);
 export const itemKey = (category: string, item: string) => `${category}/${item}`;
 
 // The Size group is the first thing the sample menu makes, so without it
 // nobody has started; someone's own Latte doesn't count
-export function sampleUnfinished(categories: readonly schemas.CategoryListItem[], groups: readonly schemas.OptionGroup[]): boolean {
+export function sampleUnfinished(categories: Listed, groups: readonly schemas.OptionGroup[]): boolean {
     const size = find(groups, SIZE.name);
     if (!size) return false;
     const items = SAMPLE_MENU.flatMap(({ name, items }) => items.map((item) => ({ ...item, category: name })));

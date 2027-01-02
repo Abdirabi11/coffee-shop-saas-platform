@@ -2,6 +2,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { account, type Answer, failed, hasSession, heading, ME, member, open, press, ROTATE } from "@/test/open-app";
+import { category, product } from "@/test/menu";
 
 const ok = (body: object): Answer => ({ body: { success: true, ...body } });
 const S = "5b0c8f0e-3f1e-4a53-9a52-6d5d0c5f1a11";
@@ -14,7 +15,7 @@ const DAYS = ["SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", 
 const closed = ok({ data: DAYS.map((dayOfWeek) => ({ dayOfWeek, openTime: null, closeTime: null, isClosed: true, is24Hours: false })) });
 const withPlan = ok({ subscription: { uuid: "sub", planUuid: "p", status: "ACTIVE" } });
 const noPlan = failed(404, "NO_SUBSCRIPTION");
-const latte = ok({ categories: [{ uuid: "c", name: "Coffee", isActive: true, products: [{ uuid: "p", name: "Latte" }] }] });
+const latte = ok({ categories: [category("c", "Coffee", [product("p", "Latte")])] });
 
 const TENANT = "/api/tenant";
 const SUBSCRIPTION = "/api/subscriptions/current";

@@ -1,0 +1,79 @@
+import { formatMoney, type schemas } from "@coffee-shop/api-client";
+import { useCategories, useStore, useUpdateProduct } from "@coffee-shop/api-client/react";
+import { useSearchParams } from "react-router";
+import { type Store, StoreContent } from "@/app/store-page";
+import { FormError } from "@/components/form-error";
+import { QueryView } from "@/components/query-view";
+import { Button } from "@/components/ui/button";
+import { useSubmit } from "@/lib/use-submit";
+import { AddCategory, Categories, CategoryDialog } from "./categories";
+import { ProductDialog } from "./product-dialog";
+import { inOrder, statusOf } from "./status";
+
+export const MenuPage = () => <StoreContent title="Menu" managersOnly>{(store) => <Menu store={store} />}</StoreContent>;
+
+function Menu({ store }: { store: Store }) {
+    // Again every minute: schedules start and end by themselves
+    const menu = useCategories(store.uuid, { refetchInterval: 60_000 });
+    const details = useStore(store.uuid);
+    return (
+        <>
+            <p className="text-sm text-muted-foreground">There is no draft: every change is live for customers and tills straight away.</p>
+            <QueryView query={details}>
+                {(details) => <QueryView query={menu}>{(categories) => <Editor store={store} details={details} categories={inOrder(categories)} now={menu.dataUpdatedAt} onStale={() => void menu.refetch()} />}</QueryView>}
+            </QueryView>
+        </>
+    );
+}
+
+export type MenuProps = { store: Store; details: schemas.StoreDetail; categories: schemas.CategoryListItem[] };
+
+function Editor({ now, onStale, ...menu }: MenuProps & { now: number; onStale: () => void }) {
+    const { store, categories } = menu;
+    const [params, setParams] = useSearchParams();
+    const category = categories.find(({ uuid }) => uuid === params.get("category")) ?? categories[0];
+    const choose = (category: string) => setParams({ category }, { replace: true });
+    if (!category) return <div className="grid justify-items-start gap-3"><p>Nothing on the menu yet. Start with a category, like “Coffee”.</p><AddCategory store={store} categories={categories} onAdded={choose} /></div>;
+    return (
+        <div className="grid items-start gap-6 md:grid-cols-[18rem_1fr]">
+            <section aria-label="Categories" className="grid gap-3">
+                <Categories store={store} categories={categories} chosen={category.uuid} onChoose={choose} onStale={onStale} />
+                <AddCategory store={store} categories={categories} onAdded={choose} />
+            </section>
+            <section aria-label={category.name} className="grid gap-3">
+                <div className="flex flex-wrap items-center gap-3">
+                    <h2 className="text-lg font-medium">{category.name}</h2>
+                    <CategoryDialog key={category.uuid} store={store} category={category} />
+                    <ProductDialog {...menu} category={category} />
+                </div>
+                {category.products.length === 0 ? <p>No products in this category yet.</p> : (
+                    <ul className="grid gap-2">{inOrder(category.products).map((product) => <Row key={product.uuid} {...menu} category={category} product={product} status={statusOf(product, category, now, store.timezone)} />)}</ul>
+                )}
+            </section>
+        </div>
+    );
+}
+
+function Row({ category, product, status, ...menu }: MenuProps & { category: schemas.CategoryListItem; product: schemas.ProductListItem; status: string | null }) {
+    const update = useUpdateProduct(menu.store.uuid);
+    const { submit, error, blocked } = useSubmit();
+    return (
+        <li className="grid gap-2 rounded-lg border bg-card p-3">
+            <div className="flex flex-wrap items-center gap-3">
+                <div className="grid justify-items-start gap-1">
+                    <ProductDialog {...menu} categories={menu.categories} category={category} product={product} />
+                    <span className="text-sm text-muted-foreground">
+                        {[formatMoney(product.basePrice, menu.details.currency), product.isFeatured && "Featured", product.trackInventory && "Stock is counted"].filter(Boolean).join(" · ")}
+                    </span>
+                </div>
+                <div className="ml-auto flex items-center gap-3 text-sm">
+                    <strong>{status ?? "On sale"}</strong>
+                    <Button variant="outline" aria-label={`${product.name}: ${product.isAvailable ? "mark sold out" : "put back on sale"}`} disabled={blocked} onClick={() => void submit(() => update.mutateAsync({ productUuid: product.uuid, isAvailable: !product.isAvailable }))}>
+                        {product.isAvailable ? "Mark sold out" : "Put back on sale"}
+                    </Button>
+                </div>
+            </div>
+            <FormError error={error} />
+        </li>
+    );
+}

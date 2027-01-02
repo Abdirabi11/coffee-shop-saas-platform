@@ -141,6 +141,7 @@ export function Shell() {
                         <>
                             <NavLink to={`/s/${store.uuid}/all-orders`} className={navLink}>All orders</NavLink>
                             <NavLink to={`/s/${store.uuid}/refunds`} className={navLink}>Refunds</NavLink>
+                            <NavLink to={`/s/${store.uuid}/menu`} className={navLink}>Menu</NavLink>
                         </>
                     )}
                     {store && <NavLink to={`/s/${store.uuid}/staff`} className={navLink}>Staff</NavLink>}

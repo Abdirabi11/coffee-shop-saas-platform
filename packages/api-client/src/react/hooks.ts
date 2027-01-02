@@ -133,10 +133,23 @@ export const useSignOffDrawer = (storeUuid: string) =>
 
 // ── Menu ──
 
-export const useCategories = (storeUuid: string, options?: { enabled?: boolean }) =>
+export const useCategories = (storeUuid: string, options?: { enabled?: boolean; refetchInterval?: number }) =>
     useTenantQuery((keys) => keys.categories(storeUuid), (api, signal) => api.request(menu.categories, { params: { storeUuid }, signal }), options);
 export const useOptionGroups = (storeUuid: string, options?: { enabled?: boolean }) =>
     useTenantQuery((keys) => keys.optionGroups(storeUuid), (api, signal) => api.request(menu.optionGroups, { params: { storeUuid }, signal }), options);
+export const useCreateCategory = (storeUuid: string) =>
+    useTenantMutation((api, body: Omit<Body<typeof menu.createCategory>, "storeUuid">) => api.request(menu.createCategory, { body: { storeUuid, ...body } }), (keys) => keys.menu(storeUuid));
+export const useUpdateCategory = (storeUuid: string, categoryUuid: string) =>
+    useTenantMutation((api, body: Body<typeof menu.updateCategory>) => api.request(menu.updateCategory, { params: { categoryUuid }, body }), (keys) => keys.menu(storeUuid));
+export const useDeleteCategory = (storeUuid: string, categoryUuid: string) =>
+    useTenantMutation<void, void>((api) => api.request(menu.deleteCategory, { params: { categoryUuid } }), (keys) => keys.menu(storeUuid));
+export const useReorderCategories = (storeUuid: string) =>
+    useTenantMutation((api, categoryUuids: string[]) => api.request(menu.reorderCategories, { body: { storeUuid, categoryUuids } }), (keys) => keys.menu(storeUuid));
+export const useCreateProduct = (storeUuid: string) =>
+    useTenantMutation((api, body: Omit<Body<typeof menu.createProduct>, "storeUuid">) => api.request(menu.createProduct, { body: { storeUuid, ...body } }), (keys) => keys.menu(storeUuid));
+export const useUpdateProduct = (storeUuid: string) =>
+    useTenantMutation((api, { productUuid, ...body }: Body<typeof menu.updateProduct> & { productUuid: string }) =>
+        api.request(menu.updateProduct, { params: { productUuid }, body }), (keys) => keys.menu(storeUuid));
 
 // ── Plan ──
 
