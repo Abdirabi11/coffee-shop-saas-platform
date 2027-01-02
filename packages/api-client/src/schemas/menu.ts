@@ -1,5 +1,6 @@
+import { DayOfWeek } from "@coffee-shop/shared-types";
 import { z } from "zod";
-import { inside, zMinor } from "./common.ts";
+import { inside, zMinor, zTime } from "./common.ts";
 
 const named = { uuid: z.string(), name: z.string() };
 const name = z.string().trim().min(1).max(100);
@@ -38,10 +39,20 @@ export const categories = inside("categories", z.array(z.object({
         isFeatured: z.boolean(),
         trackInventory: z.boolean(),
         updatedAt: z.string(),
+        optionGroups: z.array(z.object({ optionGroupUuid: z.string() }).transform((link) => link.optionGroupUuid)),
     })),
 })));
 export type CategoryListItem = z.output<typeof categories>[number];
 export type ProductListItem = CategoryListItem["products"][number];
+
+// Replaces all of it: what is left out is cleared. Days and times are the
+// store's clock, both ends included; no days is every day, no slots all day.
+export const scheduleBody = z.object({
+    availableDays: z.array(z.enum(DayOfWeek)),
+    timeSlots: z.array(z.object({ start: zTime, end: zTime }).refine(({ start, end }) => start < end, "Split a slot that goes past midnight")).max(10),
+    availableFrom: z.iso.datetime().nullable(),
+    availableUntil: z.iso.datetime().nullable(),
+});
 
 // Null empties it
 const details = {
@@ -58,23 +69,25 @@ export const createProductBody = z.object({ storeUuid: z.uuid(), categoryUuid: z
 export const updateProductBody = z.object({ categoryUuid: z.uuid().optional(), name: name.optional(), basePrice: price.optional(), isAvailable: z.boolean().optional(), ...details });
 export const createdProduct = inside("product", z.object({ ...named, basePrice: zMinor }));
 
-export const createOptionGroupBody = z.object({
-    storeUuid: z.uuid(),
-    name,
-    selectionType: z.enum(["SINGLE", "MULTIPLE", "QUANTITY"]).optional(),
-    minSelections: z.int().min(0).optional(),
-    maxSelections: z.int().min(1).optional(),
-    isRequired: z.boolean().optional(),
-});
+const selectionType = z.enum(["SINGLE", "MULTIPLE", "QUANTITY"]); // QUANTITY: the same one more than once
+const rules = { selectionType: selectionType.optional(), minSelections: z.int().min(0).max(50).optional(), isRequired: z.boolean().optional() };
+const max = z.int().min(1).max(50);
+export const createOptionGroupBody = z.object({ storeUuid: z.uuid(), name, ...rules, maxSelections: max.optional() });
+export const updateOptionGroupBody = z.object({ name: name.optional(), ...rules, maxSelections: max.nullable().optional(), isActive: z.boolean().optional() }); // null: no limit
 export const createdOptionGroup = inside("optionGroup", z.object(named));
 export const optionGroups = inside("optionGroups", z.array(z.object({
     ...named,
     isActive: z.boolean(),
-    options: z.array(z.object({ ...named, extraCost: zMinor })),
+    selectionType,
+    minSelections: z.int(),
+    maxSelections: z.int().nullable(),
+    options: z.array(z.object({ ...named, extraCost: zMinor, order: z.int(), isActive: z.boolean(), isAvailable: z.boolean() })), // removed ones too: not isActive
     _count: z.object({ productLinks: z.int() }),
 }).transform(({ _count, ...group }) => ({ ...group, productCount: _count.productLinks }))));
 export type OptionGroup = z.output<typeof optionGroups>[number];
 export const createOptionBody = z.object({ name, extraCost: z.int().min(0).optional(), order: z.int().min(0).optional() });
+export const updateOptionBody = z.object({ name, extraCost: z.int().min(0), isActive: z.boolean(), isAvailable: z.boolean() }).partial();
+export const linkOptionGroupBody = z.object({ displayOrder: z.int().min(0) });
 export const createdOption = inside("option", z.object(named));
 
 // The menu as customers get it, and what is switched off or out of hours too.

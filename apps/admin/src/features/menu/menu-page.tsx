@@ -1,13 +1,15 @@
 import { formatMoney, type schemas } from "@coffee-shop/api-client";
-import { useCategories, useStore, useUpdateProduct } from "@coffee-shop/api-client/react";
-import { useSearchParams } from "react-router";
+import { useCategories, useOptionGroups, useStore, useUpdateProduct } from "@coffee-shop/api-client/react";
+import { Link, useSearchParams } from "react-router";
 import { type Store, StoreContent } from "@/app/store-page";
 import { FormError } from "@/components/form-error";
 import { QueryView } from "@/components/query-view";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/lib/use-submit";
 import { AddCategory, Categories, CategoryDialog } from "./categories";
+import { ProductOptions } from "./links";
 import { ProductDialog } from "./product-dialog";
+import { ScheduleDialog } from "./schedule-dialog";
 import { inOrder, statusOf } from "./status";
 
 export const MenuPage = () => <StoreContent title="Menu" managersOnly>{(store) => <Menu store={store} />}</StoreContent>;
@@ -19,6 +21,7 @@ function Menu({ store }: { store: Store }) {
     return (
         <>
             <p className="text-sm text-muted-foreground">There is no draft: every change is live for customers and tills straight away.</p>
+            <Link to={`/s/${store.uuid}/menu/options`} className="justify-self-start text-sm underline">Option groups, like size and milk</Link>
             <QueryView query={details}>
                 {(details) => <QueryView query={menu}>{(categories) => <Editor store={store} details={details} categories={inOrder(categories)} now={menu.dataUpdatedAt} onStale={() => void menu.refetch()} />}</QueryView>}
             </QueryView>
@@ -30,6 +33,7 @@ export type MenuProps = { store: Store; details: schemas.StoreDetail; categories
 
 function Editor({ now, onStale, ...menu }: MenuProps & { now: number; onStale: () => void }) {
     const { store, categories } = menu;
+    const groups = useOptionGroups(store.uuid);
     const [params, setParams] = useSearchParams();
     const category = categories.find(({ uuid }) => uuid === params.get("category")) ?? categories[0];
     const choose = (category: string) => setParams({ category }, { replace: true });
@@ -44,17 +48,18 @@ function Editor({ now, onStale, ...menu }: MenuProps & { now: number; onStale: (
                 <div className="flex flex-wrap items-center gap-3">
                     <h2 className="text-lg font-medium">{category.name}</h2>
                     <CategoryDialog key={category.uuid} store={store} category={category} />
+                    <ScheduleDialog key={`${category.uuid} schedule`} store={store} of={{ categoryUuid: category.uuid }} item={category} />
                     <ProductDialog {...menu} category={category} />
                 </div>
                 {category.products.length === 0 ? <p>No products in this category yet.</p> : (
-                    <ul className="grid gap-2">{inOrder(category.products).map((product) => <Row key={product.uuid} {...menu} category={category} product={product} status={statusOf(product, category, now, store.timezone)} />)}</ul>
+                    <ul className="grid gap-2">{inOrder(category.products).map((product) => <Row key={product.uuid} {...menu} category={category} product={product} groups={groups} status={statusOf(product, category, now, store.timezone)} />)}</ul>
                 )}
             </section>
         </div>
     );
 }
 
-function Row({ category, product, status, ...menu }: MenuProps & { category: schemas.CategoryListItem; product: schemas.ProductListItem; status: string | null }) {
+function Row({ category, product, groups, status, ...menu }: MenuProps & { groups: ReturnType<typeof useOptionGroups>; category: schemas.CategoryListItem; product: schemas.ProductListItem; status: string | null }) {
     const update = useUpdateProduct(menu.store.uuid);
     const { submit, error, blocked } = useSubmit();
     return (
@@ -66,8 +71,10 @@ function Row({ category, product, status, ...menu }: MenuProps & { category: sch
                         {[formatMoney(product.basePrice, menu.details.currency), product.isFeatured && "Featured", product.trackInventory && "Stock is counted"].filter(Boolean).join(" · ")}
                     </span>
                 </div>
-                <div className="ml-auto flex items-center gap-3 text-sm">
+                <div className="ml-auto flex flex-wrap items-center gap-3 text-sm">
                     <strong>{status ?? "On sale"}</strong>
+                    <ProductOptions store={menu.store} product={product} groups={groups} />
+                    <ScheduleDialog store={menu.store} of={{ productUuid: product.uuid }} item={product} />
                     <Button variant="outline" aria-label={`${product.name}: ${product.isAvailable ? "mark sold out" : "put back on sale"}`} disabled={blocked} onClick={() => void submit(() => update.mutateAsync({ productUuid: product.uuid, isAvailable: !product.isAvailable }))}>
                         {product.isAvailable ? "Mark sold out" : "Put back on sale"}
                     </Button>

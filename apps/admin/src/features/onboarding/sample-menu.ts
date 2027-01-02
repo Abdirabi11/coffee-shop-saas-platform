@@ -1,4 +1,4 @@
-import { type ApiClient, ApiError, endpoints, schemas } from "@coffee-shop/api-client";
+import { type ApiClient, ApiError, endpoints } from "@coffee-shop/api-client";
 
 export type WantedItem = { name: string; basePrice: number; sku?: string; sizes?: boolean };
 export type WantedMenu = ReadonlyArray<{ name: string; items: readonly WantedItem[] }>;
@@ -31,7 +31,7 @@ export const itemKey = (category: string, item: string) => `${category}/${item}`
 
 // The Size group is the first thing the sample menu makes, so without it
 // nobody has started; someone's own Latte doesn't count
-export function sampleUnfinished(categories: Listed, groups: readonly schemas.OptionGroup[]): boolean {
+export function sampleUnfinished(categories: Listed, groups: ReadonlyArray<{ name: string; productCount: number }>): boolean {
     const size = find(groups, SIZE.name);
     if (!size) return false;
     const items = SAMPLE_MENU.flatMap(({ name, items }) => items.map((item) => ({ ...item, category: name })));
@@ -93,7 +93,7 @@ export async function addToMenu(client: ApiClient, storeUuid: string, wanted: Wa
                 }
             }
             if (sizes && size && product && !sized.has(product.uuid)) {
-                await client.request(endpoints.menu.linkOptionGroup, { params: { productUuid: product.uuid, groupUuid: size.uuid }, signal });
+                await client.request(endpoints.menu.linkOptionGroup, { params: { productUuid: product.uuid, groupUuid: size.uuid }, body: { displayOrder: 0 }, signal });
             }
             onAdded(itemKey(name, item.name));
         }

@@ -25,3 +25,6 @@ export function freeSlug(name: string, taken: readonly string[]): string {
     for (let n = 2; taken.includes(slug); n++) slug = `${base}-${n}`;
     return slug;
 }
+
+// For an input: formatMoney's sign and commas can't be typed back
+export const asInput = (minor: number) => `${Math.floor(minor / 100)}.${String(minor % 100).padStart(2, "0")}`;

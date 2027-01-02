@@ -13,7 +13,7 @@ const as = (role: string) => JSON.parse(JSON.stringify(at(role)).replaceAll("s-N
 const store = ok({ data: { uuid: N, name: "North", slug: "n", description: null, city: "X", address: null, latitude: null, longitude: null, timezone: "UTC", phone: null, email: null, currency: "USD", status: "ACTIVE", taxRate: 8, serviceChargeRate: 0, isOpen: true } });
 const latte = (extra: object = {}) => product(LATTE, "Latte", { description: "With milk", sku: "LAT", tags: ["hot"], ...extra });
 const menu = (products: object[] = [latte()], ...others: object[]) => ok({ categories: [category(COFFEE, "Coffee", products), ...(others.length ? others : [category(TEA, "Tea", [], { order: 1 }), category(FOOD, "Food", [], { order: 2 })])] });
-const show = (list: Answer | Answer[], answers: Record<string, Answer | Answer[]> = {}, role = "MANAGER") => open(`/s/${N}/menu`, { ...as(role), [`/api/store/${N}`]: store, [LIST]: list, ...answers });
+const show = (list: Answer | Answer[], answers: Record<string, Answer | Answer[]> = {}, role = "MANAGER") => open(`/s/${N}/menu`, { ...as(role), [`/api/store/${N}`]: store, [LIST]: list, [`/api/admin/menu/option-groups/store/${N}`]: ok({ optionGroups: [] }), ...answers });
 const names = () => within(screen.getByRole("region", { name: "Categories" })).getAllByRole("listitem").map((item) => item.querySelector("button")!.textContent);
 
 it("says why a product can't be sold: its own reason first, then the category's", () => {

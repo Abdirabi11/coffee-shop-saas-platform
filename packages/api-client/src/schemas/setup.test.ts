@@ -19,7 +19,7 @@ describe("plans", () => {
 });
 
 it("an option group says how many products have it", () => {
-    const group = { uuid: "g", name: "Size", isActive: true, options: [{ uuid: "o", name: "Large", extraCost: 100 }] };
+    const group = { uuid: "g", name: "Size", isActive: true, selectionType: "SINGLE", minSelections: 1, maxSelections: null, options: [{ uuid: "o", name: "Large", extraCost: 100, order: 0, isActive: true, isAvailable: true }] };
     expect(optionGroups.parse({ success: true, optionGroups: [{ ...group, _count: { productLinks: 3 } }] })).toEqual([{ ...group, productCount: 3 }]);
 });
 

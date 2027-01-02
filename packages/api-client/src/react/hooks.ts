@@ -147,6 +147,24 @@ export const useReorderCategories = (storeUuid: string) =>
     useTenantMutation((api, categoryUuids: string[]) => api.request(menu.reorderCategories, { body: { storeUuid, categoryUuids } }), (keys) => keys.menu(storeUuid));
 export const useCreateProduct = (storeUuid: string) =>
     useTenantMutation((api, body: Omit<Body<typeof menu.createProduct>, "storeUuid">) => api.request(menu.createProduct, { body: { storeUuid, ...body } }), (keys) => keys.menu(storeUuid));
+// For a category or a product
+export const useSetSchedule = (storeUuid: string, of: { categoryUuid: string } | { productUuid: string }) =>
+    useTenantMutation((api, body: Body<typeof menu.setProductSchedule>) => "productUuid" in of
+        ? api.request(menu.setProductSchedule, { params: of, body })
+        : api.request(menu.setCategorySchedule, { params: of, body }), (keys) => keys.menu(storeUuid));
+export const useCreateOptionGroup = (storeUuid: string) =>
+    useTenantMutation((api, body: Omit<Body<typeof menu.createOptionGroup>, "storeUuid">) => api.request(menu.createOptionGroup, { body: { storeUuid, ...body } }), (keys) => keys.menu(storeUuid));
+export const useUpdateOptionGroup = (storeUuid: string, groupUuid: string) =>
+    useTenantMutation((api, body: Body<typeof menu.updateOptionGroup>) => api.request(menu.updateOptionGroup, { params: { groupUuid }, body }), (keys) => keys.menu(storeUuid));
+export const useAddOption = (storeUuid: string, groupUuid: string) =>
+    useTenantMutation((api, body: Body<typeof menu.addOption>) => api.request(menu.addOption, { params: { groupUuid }, body }), (keys) => keys.menu(storeUuid));
+export const useUpdateOption = (storeUuid: string, optionUuid: string) =>
+    useTenantMutation((api, body: Body<typeof menu.updateOption>) => api.request(menu.updateOption, { params: { optionUuid }, body }), (keys) => keys.menu(storeUuid));
+// `displayOrder` links it, in that place among the product's groups
+export const useLinkOptionGroup = (storeUuid: string) =>
+    useTenantMutation((api, { displayOrder, ...params }: { productUuid: string; groupUuid: string; displayOrder?: number }) => displayOrder === undefined
+        ? api.request(menu.unlinkOptionGroup, { params })
+        : api.request(menu.linkOptionGroup, { params, body: { displayOrder } }), (keys) => keys.menu(storeUuid));
 export const useUpdateProduct = (storeUuid: string) =>
     useTenantMutation((api, { productUuid, ...body }: Body<typeof menu.updateProduct> & { productUuid: string }) =>
         api.request(menu.updateProduct, { params: { productUuid }, body }), (keys) => keys.menu(storeUuid));

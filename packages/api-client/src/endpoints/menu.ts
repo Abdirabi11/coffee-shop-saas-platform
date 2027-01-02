@@ -16,9 +16,16 @@ export const menu = {
     createProduct: defineEndpoint({ method: "POST", path: "/api/admin/menu/products", scope: "tenant", body: s.createProductBody, response: s.createdProduct }),
     updateProduct: defineEndpoint({ method: "PATCH", path: "/api/admin/menu/products/:productUuid", scope: "tenant", body: s.updateProductBody, response: zDone }),
 
+    setCategorySchedule: defineEndpoint({ method: "PUT", path: "/api/admin/menu/categories/:categoryUuid/availability", scope: "tenant", body: s.scheduleBody, response: zDone }),
+    setProductSchedule: defineEndpoint({ method: "PUT", path: "/api/admin/menu/products/:productUuid/availability", scope: "tenant", body: s.scheduleBody, response: zDone }),
+
     optionGroups: defineEndpoint({ method: "GET", path: "/api/admin/menu/option-groups/store/:storeUuid", scope: "tenant", response: s.optionGroups }),
     createOptionGroup: defineEndpoint({ method: "POST", path: "/api/admin/menu/option-groups", scope: "tenant", body: s.createOptionGroupBody, response: s.createdOptionGroup }),
+    // DELETE would switch its options off as well, and forget which were on
+    updateOptionGroup: defineEndpoint({ method: "PATCH", path: "/api/admin/menu/option-groups/:groupUuid", scope: "tenant", body: s.updateOptionGroupBody, response: zDone }),
+    updateOption: defineEndpoint({ method: "PATCH", path: "/api/admin/menu/options/:optionUuid", scope: "tenant", body: s.updateOptionBody, response: zDone }),
     addOption: defineEndpoint({ method: "POST", path: "/api/admin/menu/option-groups/:groupUuid/options", scope: "tenant", body: s.createOptionBody, response: s.createdOption }),
     // Not safe to repeat: a second call links the group a second time
-    linkOptionGroup: defineEndpoint({ method: "POST", path: "/api/admin/menu/products/:productUuid/option-groups/:groupUuid", scope: "tenant", response: zDone }),
+    linkOptionGroup: defineEndpoint({ method: "POST", path: "/api/admin/menu/products/:productUuid/option-groups/:groupUuid", scope: "tenant", body: s.linkOptionGroupBody, response: zDone }),
+    unlinkOptionGroup: defineEndpoint({ method: "DELETE", path: "/api/admin/menu/products/:productUuid/option-groups/:groupUuid", scope: "tenant", response: zDone }),
 };

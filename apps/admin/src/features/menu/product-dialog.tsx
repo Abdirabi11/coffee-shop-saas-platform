@@ -12,6 +12,7 @@ import { Select } from "@/components/select";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/lib/use-submit";
 import type { MenuProps } from "./menu-page";
+import { asInput } from "./status";
 
 type Props = MenuProps & { category: schemas.CategoryListItem; product?: schemas.ProductListItem };
 
@@ -46,7 +47,6 @@ export function ProductDialog(props: Props) {
     );
 }
 
-const asInput = (minor: number) => `${Math.floor(minor / 100)}.${String(minor % 100).padStart(2, "0")}`;
 const wholeOrEmpty = z.string().trim().regex(/^\d{0,6}$/, "Enter a whole number, or leave it empty");
 const form = z.object({
     name: z.string().trim().min(1, "Enter a name").max(100),
