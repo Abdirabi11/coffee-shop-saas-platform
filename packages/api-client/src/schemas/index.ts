@@ -6,6 +6,7 @@ export * from "./common.ts";
 export * from "./dashboard.ts";
 export * from "./menu.ts";
 export * from "./order.ts";
+export * from "./platform.ts";
 export * from "./realtime.ts";
 export * from "./shifts.ts";
 export * from "./store.ts";

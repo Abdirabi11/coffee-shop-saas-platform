@@ -31,17 +31,6 @@ export const SelectBusinessPage = () => (
     </Page>
 );
 
-export function PlatformPage() {
-    const { globalRole } = useAccount();
-    return (
-        <Page title="Platform">
-            {/* The console is P3.6 */}
-            {globalRole === "SUPER_ADMIN" ? <p>The platform console isn't built yet.</p> : <NoAccess />}
-            <SignedInFooter />
-        </Page>
-    );
-}
-
 export const UsePosPage = () => (
     <Page title="Use the POS app">
         <p>Your work is in the POS app on your store's tablet. Ask your manager for your PIN.</p>

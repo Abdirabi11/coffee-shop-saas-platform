@@ -83,11 +83,17 @@ const MESSAGES: Record<string, string> = {
     MAINTENANCE_MODE: "We're doing maintenance. Try again in a few minutes.",
 };
 
+// What a platform admin wrote for everyone to read, when they wrote anything:
+// the one message of the server's that is meant to be shown as it is
+const announcement = (message: string) => (["MAINTENANCE_MODE", "Service under maintenance"].includes(message) ? undefined : message);
+
 // `messages` is for a page where a code means something else.
 // requestId only with the fallback: a known message says all there is to say
 export function describeError(error: unknown, messages: Record<string, string> = {}): { message: string; requestId?: string } {
     if (error instanceof NetworkError) return { message: "Can't reach the server. Check your connection and try again." };
     if (error instanceof ApiError) {
+        const announced = error.code === "MAINTENANCE_MODE" && announcement(error.message);
+        if (announced) return { message: announced };
         const message = messages[error.code] ?? MESSAGES[error.code];
         return message ? { message } : { message: "Something went wrong. Try again.", requestId: error.requestId };
     }

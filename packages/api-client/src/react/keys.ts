@@ -44,6 +44,12 @@ export const tenantKeys = (tenantUuid: string) => {
         staffProfile: (userUuid: string) => [...all, "staff", "person", userUuid] as const,
     };
 };
+// For super admins. Not under "me": entering a business may drop it.
+export const platformKeys = {
+    all: ["platform"] as const,
+    part: (...part: unknown[]) => ["platform", ...part] as const,
+    maintenance: ["platform", "maintenance"] as const,
+};
 // The same for everyone
 export const publicKeys = { plans: ["public", "plans"] as const };
 export type TenantKeys = ReturnType<typeof tenantKeys>;

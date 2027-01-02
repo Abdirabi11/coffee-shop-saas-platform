@@ -81,7 +81,20 @@ function Live({ tenantUuid, storeUuid }: { tenantUuid: string | null; storeUuid:
     return tenantUuid || storeUuid ? <LiveStatus /> : null;
 }
 
-const navLink = "rounded-md px-3 py-2 text-sm hover:bg-muted aria-[current=page]:bg-muted aria-[current=page]:font-semibold";
+export function AccountMenu() {
+    const { firstName, email, phoneNumber } = useAccount();
+    const navigate = useNavigate();
+    const signOut = useSignOut();
+    return (
+        <Menu label="Your account" trigger={firstName || email || phoneNumber}>
+            {ACCOUNT_PAGES.map(({ path, name }) => <MenuItem key={path} onSelect={() => void navigate(path)}>{name}</MenuItem>)}
+            <MenuItem onSelect={signOut}>Sign out</MenuItem>
+            <MenuItem onSelect={() => void navigate("/account/sign-out-everywhere")}>Sign out everywhere…</MenuItem>
+        </Menu>
+    );
+}
+
+export const navLink = "rounded-md px-3 py-2 text-sm hover:bg-muted aria-[current=page]:bg-muted aria-[current=page]:font-semibold";
 
 // Everything about one business
 export function Shell() {
@@ -89,7 +102,6 @@ export function Shell() {
     const membership = useMembership();
     const navigate = useNavigate();
     const switchTenant = useSwitchTenant();
-    const signOut = useSignOut();
     const storeUuid = useMatch("/s/:storeUuid/*")?.params.storeUuid;
     if (!membership) return <Navigate to="/" replace />;
     const { tenant } = membership;
@@ -122,13 +134,7 @@ export function Shell() {
                     </Menu>
                 )}
                 <Live tenantUuid={tenantWide ? tenant.uuid : null} storeUuid={store?.uuid} />
-                <div className="ml-auto">
-                    <Menu label="Your account" trigger={account.firstName || account.email || account.phoneNumber}>
-                        {ACCOUNT_PAGES.map(({ path, name }) => <MenuItem key={path} onSelect={() => void navigate(path)}>{name}</MenuItem>)}
-                        <MenuItem onSelect={signOut}>Sign out</MenuItem>
-                        <MenuItem onSelect={() => void navigate("/account/sign-out-everywhere")}>Sign out everywhere…</MenuItem>
-                    </Menu>
-                </div>
+                <div className="ml-auto"><AccountMenu /></div>
             </header>
             <div className="md:flex">
                 {/* Later prompts add their pages here, under the same two conditions */}

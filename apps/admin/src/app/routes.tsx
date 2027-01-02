@@ -6,7 +6,7 @@ import { DevicesPage, PasswordPage, SessionsPage, SignOutEverywherePage, TwoFact
 import { AcceptInvitePage, ForgotPasswordPage, ResetPasswordPage, VerifyEmailPage } from "@/features/auth/link-pages";
 import { LoginPage } from "@/features/auth/login-page";
 import { SignupPage } from "@/features/auth/signup-page";
-import { OverviewPage, PlatformPage, SelectBusinessPage, StartPage, StorePage, UsePosPage } from "@/features/business/pages";
+import { OverviewPage, SelectBusinessPage, StartPage, StorePage, UsePosPage } from "@/features/business/pages";
 import { OnboardingPage } from "@/features/onboarding/onboarding-page";
 import { BoardPage } from "@/features/orders/board-page";
 import { OrderListPage } from "@/features/orders/list-page";
@@ -16,6 +16,7 @@ import { RefundsPage } from "@/features/refunds/refunds-page";
 import { MenuPage } from "@/features/menu/menu-page";
 import { DrawersPage } from "@/features/drawers/drawers-page";
 import { OptionsPage } from "@/features/menu/options-page";
+import { PlatformGate, TwoFactorFirst } from "@/features/platform/gate";
 import { ShiftsPage } from "@/features/shifts/shifts-page";
 import { AddStaffAnywherePage, AddStaffPage } from "@/features/staff/add-page";
 import { PersonPage } from "@/features/staff/person-page";
@@ -57,13 +58,13 @@ export const routes: RouteObject[] = [
             page("/accept-invite", <AcceptInvitePage />),
             {
                 element: <SignedInOnly />,
-                children: [
+                children: [{ element: <TwoFactorFirst />, children: [
                     page("/account/password", <PasswordPage />),
                     page("/account/two-factor", <TwoFactorPage />),
                     page("/account/sessions", <SessionsPage />),
                     page("/account/devices", <DevicesPage />),
                     page("/account/sign-out-everywhere", <SignOutEverywherePage />),
-                    page("/platform", <PlatformPage />),
+                    page("/platform/*", <PlatformGate notFound={<NotFound />} />),
                     {
                         element: <WithTenant />,
                         children: [
@@ -96,7 +97,7 @@ export const routes: RouteObject[] = [
                             },
                         ],
                     },
-                ],
+                ] }],
             },
             { path: "*", element: <NotFound /> },
         ],
