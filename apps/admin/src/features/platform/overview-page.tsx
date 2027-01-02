@@ -3,7 +3,7 @@ import { formatMoney } from "@coffee-shop/api-client";
 import {
     usePlatformAlerts, usePlatformGrowth, usePlatformHealth, usePlatformOverview, usePlatformRevenue, usePlatformRisk, usePlatformTenantHealth, useWebhookStatistics,
 } from "@coffee-shop/api-client/react";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { Content } from "@/components/page";
 import { QueryView } from "@/components/query-view";
 import { Select } from "@/components/select";
@@ -71,7 +71,7 @@ function Failures() {
                     {({ payments }) => <Tile label="Failed payments, last 7 days" value={payments.failed7d.toLocaleString()}>{health.data && `${health.data.issues.failedPayments24h.toLocaleString()} in the last 24 hours`}</Tile>}
                 </QueryView>
                 <QueryView query={useWebhookStatistics()}>
-                    {({ dlqCount }) => <Tile label="Payment notices not processed" value={dlqCount.toLocaleString()}>Sent by Stripe or EVC Plus, and waiting for another try</Tile>}
+                    {({ dlqCount }) => <Tile label="Payment notices not processed" value={dlqCount.toLocaleString()}>Sent by Stripe or EVC Plus. <Link to="/platform/payment-notices" className="underline">See them</Link></Tile>}
                 </QueryView>
                 <QueryView query={usePlatformTenantHealth()}>
                     {({ pastDue }) => <Tile label="Subscriptions past due" value={pastDue.toLocaleString()}>Nothing is switched off because of it</Tile>}

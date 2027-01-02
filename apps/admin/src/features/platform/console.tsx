@@ -4,8 +4,10 @@ import { AccountMenu, navLink } from "@/app/shell";
 import { Content } from "@/components/page";
 import { MaintenancePage } from "./maintenance-page";
 import { OverviewPage } from "./overview-page";
+import { PlanPage, PlansPage } from "./plans-pages";
 import { TenantPage, TenantsPage } from "./tenants-pages";
 import { UsersPage } from "./users-page";
+import { WebhooksPage } from "./webhooks-page";
 
 function MaintenanceState() {
     const { data, error } = useMaintenance();
@@ -33,6 +35,8 @@ export default function Console() {
                     <NavLink to="/platform" end className={navLink}>Overview</NavLink>
                     <NavLink to="/platform/businesses" className={navLink}>Businesses</NavLink>
                     <NavLink to="/platform/people" className={navLink}>People</NavLink>
+                    <NavLink to="/platform/plans" className={navLink}>Plans</NavLink>
+                    <NavLink to="/platform/payment-notices" className={navLink}>Payment notices</NavLink>
                     <NavLink to="/platform/maintenance" className={navLink}>Maintenance</NavLink>
                 </nav>
                 <main id="content" tabIndex={-1} className="min-w-0 flex-1 p-6 outline-none">
@@ -41,6 +45,9 @@ export default function Console() {
                         <Route path="businesses" element={<TenantsPage />} />
                         <Route path="businesses/:tenantUuid" element={<TenantPage />} />
                         <Route path="people" element={<UsersPage />} />
+                        <Route path="plans" element={<PlansPage />} />
+                        <Route path="plans/:planUuid" element={<PlanPage />} />
+                        <Route path="payment-notices" element={<WebhooksPage />} />
                         <Route path="maintenance" element={<MaintenancePage />} />
                         <Route path="*" element={<Content title="Page not found"><Link to="/platform" className="underline">Go to the overview</Link></Content>} />
                     </Routes>

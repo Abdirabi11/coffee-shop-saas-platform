@@ -1,7 +1,9 @@
 // LOCAL PLATFORM CONSOLE CHECKS
 // What a super admin looks up and changes over HTTP: finding tenants and
 // users, who is banned or suspended and why, every plan including disabled
-// ones, that every dashboard and analytics endpoint answers, offering a plan at sign-up, and changing a quota under a subscriber.
+// ones, that every dashboard and analytics endpoint answers, a store's
+// dashboards for a super admin, offering a plan at sign-up, and changing a
+// quota under a subscriber.
 // Mounts the real routers in a throwaway Express app. Every run creates its
 // own users, tenants and plans (left behind, tagged with the run id; the plan
 // is made private again, so that sign-up doesn't offer it).
@@ -29,6 +31,8 @@ const { default: platformRoutes } = await import("../src/routes/superAdmin/super
 const { default: dashboardRoutes } = await import("../src/routes/dashboards/superadmin.routes.ts");
 const { default: analyticsRoutes } = await import("../src/routes/superAdmin/superAdminAnalytics.routes.ts");
 const { default: webhookAdminRoutes } = await import("../src/routes/webhooks/webhookAdmin.routes.ts");
+const { default: storeDashboardRoutes } = await import("../src/routes/dashboards/store.routes.ts");
+const { default: staffDashboardRoutes } = await import("../src/routes/dashboards/staff.routes.ts");
 const { default: planRoutes } = await import("../src/routes/billing/plan.routes.ts");
 
 let failures = 0;
@@ -41,10 +45,10 @@ function check(label: string, actual: unknown, expected: unknown) {
 const runId = `${Date.now()}-${crypto.randomBytes(2).toString("hex")}`;
 type Reply = { status: number; body: any };
 let base = "";
-async function call(method: string, path: string, token?: string, body?: unknown): Promise<Reply> {
+async function call(method: string, path: string, token?: string, body?: unknown, tenantUuid?: string): Promise<Reply> {
     const res = await fetch(`${base}/api${path}`, {
         method,
-        headers: { ...(token && { authorization: `Bearer ${token}` }), ...(body !== undefined && { "content-type": "application/json" }) },
+        headers: { ...(token && { authorization: `Bearer ${token}` }), ...(body !== undefined && { "content-type": "application/json" }), ...(tenantUuid && { "x-tenant-uuid": tenantUuid }) },
         ...(body !== undefined && { body: JSON.stringify(body) }),
     });
     return { status: res.status, body: await res.json().catch(() => null) };
@@ -74,6 +78,8 @@ async function main() {
     app.use("/api/admin/dashboard", dashboardRoutes);
     app.use("/api/admin/analytics", analyticsRoutes);
     app.use("/api/admin/webhooks", webhookAdminRoutes);
+    app.use("/api/dashboards/store", storeDashboardRoutes);
+    app.use("/api/dashboards/staff", staffDashboardRoutes);
     app.use("/api/plans", planRoutes);
     app.use(errorHandler);
     const server = app.listen(0, "127.0.0.1");
@@ -188,6 +194,17 @@ async function main() {
         ...["kpis", "revenue", "churn", "arpu-ltv", "cohort-retention", "tenant-growth", "fraud", "snapshots?type=CHURN"].map((name) => `/admin/analytics/${name}`),
         "/admin/webhooks/dlq", "/admin/webhooks/statistics",
     ]) check(path.split("?")[0]!, outcome(await call("GET", path, root)), "200");
+
+    console.log("\n6. A store's dashboards, for a super admin viewing the business");
+    const viewed = await prisma.store.findFirstOrThrow({ where: { tenantUuid: tenant.uuid } });
+    const other = await prisma.tenant.create({ data: { name: `Other ${runId}`, slug: `other-${runId}`, email: `other-${runId}@platform.test`, ownerUuid: (await person("Nora", "Other")).uuid } });
+    const S = `/dashboards/store/${viewed.uuid}`, mine = `/dashboards/staff/stores/${viewed.uuid}/me`;
+    for (const name of ["overview", "active-orders", "peak-hours", "staff", "products"]) {
+        check(`${name}: their tenant, another, none`, (await Promise.all([tenant.uuid, other.uuid, undefined].map(async (t) => outcome(await call("GET", `${S}/${name}`, root, undefined, t))))).join(", "), "200, 404 STORE_NOT_FOUND, 400 TENANT_CONTEXT_REQUIRED");
+    }
+    check("a shift of their own there: none", outcome(await call("GET", mine, root, undefined, tenant.uuid)), "404 STAFF_NOT_FOUND");
+    check("  ...and another tenant's store", outcome(await call("GET", mine, root, undefined, other.uuid)), "404 STORE_NOT_FOUND");
+    check("the owner still can", outcome(await call("GET", `${S}/overview`, ownerToken, undefined, tenant.uuid)), "200");
 
     server.close();
 }

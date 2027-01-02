@@ -80,6 +80,7 @@ const MESSAGES: Record<string, string> = {
     NO_OPEN_DRAWER: "That drawer was closed. Choose another.",
     INSUFFICIENT_DRAWER_CASH: "There isn't enough cash in that drawer. Choose another.",
     IDEMPOTENCY_IN_PROGRESS: "The first try is still being worked on. Try again in a moment.",
+    PLAN_NOT_READY: "To be offered, a plan needs a monthly price and a version.",
     TENANT_NOT_FOUND: "This business isn't there.",
     TENANT_ALREADY_SUSPENDED: "Someone else already suspended this business.",
     TENANT_NOT_SUSPENDED: "Someone else already reactivated this business.",
