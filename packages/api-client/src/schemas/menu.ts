@@ -8,7 +8,8 @@ const name = z.string().trim().min(1).max(100);
 // Without a slug the server makes one from a-z and 0-9 in the name, which
 // leaves nothing of a name in another script. One of each per store, too.
 export const createCategoryBody = z.object({ storeUuid: z.uuid(), name, slug: z.string().min(1).max(120).optional(), order: z.int().min(0).optional() });
-export const updateCategoryBody = z.object({ name, isActive: z.boolean(), isAvailable: z.boolean() }).partial();
+const imageUrl = z.url().max(2000).nullable(); // one from uploadImage
+export const updateCategoryBody = z.object({ name, imageUrl, isActive: z.boolean(), isAvailable: z.boolean() }).partial();
 export const reorderCategoriesBody = z.object({ storeUuid: z.uuid(), categoryUuids: z.array(z.uuid()).min(1) }); // every one of the store's
 export const createdCategory = inside("category", z.object(named));
 // isActive: on the menu at all. isAvailable: the switch for sold out, whatever
@@ -27,6 +28,7 @@ const offered = {
 export const categories = inside("categories", z.array(z.object({
     ...offered,
     slug: z.string(),
+    imageUrl: z.string().nullable(),
     products: z.array(z.object({
         ...offered,
         description: z.string().nullable(),
@@ -57,6 +59,7 @@ export const scheduleBody = z.object({
 // Null empties it
 const details = {
     description: z.string().max(1000).nullable().optional(),
+    imageUrl: imageUrl.optional(),
     sku: z.string().min(1).max(50).nullable().optional(), // one per store
     tags: z.array(z.string().min(1)).optional(),
     calories: z.int().min(0).nullable().optional(),
@@ -67,6 +70,10 @@ const details = {
 const price = z.int().min(0); // minor units, before tax
 export const createProductBody = z.object({ storeUuid: z.uuid(), categoryUuid: z.uuid(), name, basePrice: price, ...details });
 export const updateProductBody = z.object({ categoryUuid: z.uuid().optional(), name: name.optional(), basePrice: price.optional(), isAvailable: z.boolean().optional(), ...details });
+export const BULK_LIMIT = 100;
+export const bulkPricesBody = z.object({ storeUuid: z.uuid(), updates: z.array(z.object({ productUuid: z.uuid(), newPrice: price })).min(1).max(BULK_LIMIT) });
+export const bulkPriceResults = inside("results", z.array(z.object({ productUuid: z.string(), success: z.boolean() })));
+export const bulkAvailabilityBody = z.object({ storeUuid: z.uuid(), productUuids: z.array(z.uuid()).min(1).max(BULK_LIMIT), isAvailable: z.boolean() });
 export const createdProduct = inside("product", z.object({ ...named, basePrice: zMinor }));
 
 const selectionType = z.enum(["SINGLE", "MULTIPLE", "QUANTITY"]); // QUANTITY: the same one more than once

@@ -15,6 +15,9 @@ export const menu = {
     // Names can repeat; 400 DUPLICATE_PRODUCT is about the sku
     createProduct: defineEndpoint({ method: "POST", path: "/api/admin/menu/products", scope: "tenant", body: s.createProductBody, response: s.createdProduct }),
     updateProduct: defineEndpoint({ method: "PATCH", path: "/api/admin/menu/products/:productUuid", scope: "tenant", body: s.updateProductBody, response: zDone }),
+    // Each price is set as it is given, so the same call can be repeated
+    bulkPrices: defineEndpoint({ method: "POST", path: "/api/admin/menu/products/bulk/prices", scope: "tenant", body: s.bulkPricesBody, response: s.bulkPriceResults }),
+    bulkAvailability: defineEndpoint({ method: "POST", path: "/api/admin/menu/products/bulk/availability", scope: "tenant", body: s.bulkAvailabilityBody, response: zDone }),
 
     setCategorySchedule: defineEndpoint({ method: "PUT", path: "/api/admin/menu/categories/:categoryUuid/availability", scope: "tenant", body: s.scheduleBody, response: zDone }),
     setProductSchedule: defineEndpoint({ method: "PUT", path: "/api/admin/menu/products/:productUuid/availability", scope: "tenant", body: s.scheduleBody, response: zDone }),

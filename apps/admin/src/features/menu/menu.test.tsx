@@ -101,7 +101,7 @@ describe("the editor", () => {
         expect(await screen.findByText(/plan has no room/)).toBeTruthy();
         await type.click(press("Add product"));
         expect(await screen.findByRole("button", { name: "Mocha" })).toBeTruthy();
-        expect(sent(PRODUCTS)[1]).toEqual({ storeUuid: N, categoryUuid: COFFEE, name: "Mocha", basePrice: 500, description: null, sku: null, tags: ["hot", "sweet"], preparationTime: null, calories: null, isActive: true, isFeatured: false });
+        expect(sent(PRODUCTS)[1]).toEqual({ storeUuid: N, categoryUuid: COFFEE, name: "Mocha", basePrice: 500, description: null, imageUrl: null, sku: null, tags: ["hot", "sweet"], preparationTime: null, calories: null, isActive: true, isFeatured: false });
     });
 
     it("sends only what changed, also when someone else changed the rest", async () => {

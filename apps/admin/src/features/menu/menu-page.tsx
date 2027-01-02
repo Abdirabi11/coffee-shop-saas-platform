@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { formatMoney, type schemas } from "@coffee-shop/api-client";
 import { useCategories, useOptionGroups, useStore, useUpdateProduct } from "@coffee-shop/api-client/react";
 import { Link, useSearchParams } from "react-router";
@@ -6,6 +7,7 @@ import { FormError } from "@/components/form-error";
 import { QueryView } from "@/components/query-view";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/lib/use-submit";
+import { BulkBar } from "./bulk";
 import { AddCategory, Categories, CategoryDialog } from "./categories";
 import { ProductOptions } from "./links";
 import { ProductDialog } from "./product-dialog";
@@ -36,6 +38,10 @@ function Editor({ now, onStale, ...menu }: MenuProps & { now: number; onStale: (
     const groups = useOptionGroups(store.uuid);
     const [params, setParams] = useSearchParams();
     const category = categories.find(({ uuid }) => uuid === params.get("category")) ?? categories[0];
+    // Kept from one category to the next, so that a change can be for several
+    const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+    const pick = (uuids: string[], on: boolean) => setPicked(new Set(on ? [...picked, ...uuids] : [...picked].filter((uuid) => !uuids.includes(uuid))));
+    const chosen = categories.flatMap(({ products }) => inOrder(products)).filter(({ uuid }) => picked.has(uuid));
     const choose = (category: string) => setParams({ category }, { replace: true });
     if (!category) return <div className="grid justify-items-start gap-3"><p>Nothing on the menu yet. Start with a category, like “Coffee”.</p><AddCategory store={store} categories={categories} onAdded={choose} /></div>;
     return (
@@ -51,20 +57,26 @@ function Editor({ now, onStale, ...menu }: MenuProps & { now: number; onStale: (
                     <ScheduleDialog key={`${category.uuid} schedule`} store={store} of={{ categoryUuid: category.uuid }} item={category} />
                     <ProductDialog {...menu} category={category} />
                 </div>
+                {chosen.length > 0 && <BulkBar store={store} currency={menu.details.currency} products={chosen} onClear={() => setPicked(new Set())} />}
                 {category.products.length === 0 ? <p>No products in this category yet.</p> : (
-                    <ul className="grid gap-2">{inOrder(category.products).map((product) => <Row key={product.uuid} {...menu} category={category} product={product} groups={groups} status={statusOf(product, category, now, store.timezone)} />)}</ul>
+                    <>
+                        <label className="flex items-center gap-2 px-3 text-sm"><input type="checkbox" checked={category.products.every(({ uuid }) => picked.has(uuid))} onChange={(event) => pick(category.products.map(({ uuid }) => uuid), event.target.checked)} /> Choose all in {category.name}</label>
+                        <ul className="grid gap-2">{inOrder(category.products).map((product) => <Row key={product.uuid} {...menu} category={category} product={product} groups={groups} status={statusOf(product, category, now, store.timezone)} picked={picked.has(product.uuid)} onPick={(on) => pick([product.uuid], on)} />)}</ul>
+                    </>
                 )}
             </section>
         </div>
     );
 }
 
-function Row({ category, product, groups, status, ...menu }: MenuProps & { groups: ReturnType<typeof useOptionGroups>; category: schemas.CategoryListItem; product: schemas.ProductListItem; status: string | null }) {
+function Row({ category, product, groups, status, picked, onPick, ...menu }: MenuProps & { picked: boolean; onPick: (on: boolean) => void; groups: ReturnType<typeof useOptionGroups>; category: schemas.CategoryListItem; product: schemas.ProductListItem; status: string | null }) {
     const update = useUpdateProduct(menu.store.uuid);
     const { submit, error, blocked } = useSubmit();
     return (
         <li className="grid gap-2 rounded-lg border bg-card p-3">
             <div className="flex flex-wrap items-center gap-3">
+                <input type="checkbox" aria-label={`Choose ${product.name}`} checked={picked} onChange={(event) => onPick(event.target.checked)} />
+                {product.imageUrl && <img src={product.imageUrl} alt="" loading="lazy" className="size-12 rounded-md object-cover" />}
                 <div className="grid justify-items-start gap-1">
                     <ProductDialog {...menu} categories={menu.categories} category={category} product={product} />
                     <span className="text-sm text-muted-foreground">

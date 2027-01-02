@@ -8,6 +8,7 @@ import { FormError } from "@/components/form-error";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/lib/use-submit";
 import { cn } from "@/lib/utils";
+import { ImageField } from "./image-field";
 import { freeSlug } from "./status";
 
 type Category = schemas.CategoryListItem;
@@ -98,6 +99,7 @@ export function CategoryDialog({ store, category }: { store: Store; category: Ca
     return (
         <Dialog trigger="Edit category…" title={category.name} open={open} onOpenChange={setOpen}>
             <NameForm name={category.name} action="Rename" save={async (name) => { await update.mutateAsync({ name }); }} />
+            <CategoryImage store={store} category={category} />
             <div className="grid gap-3 border-t pt-4 text-sm">
                 <FormError error={error} />
                 <p>These apply to everything in it, straight away.</p>
@@ -106,6 +108,20 @@ export function CategoryDialog({ store, category }: { store: Store; category: Ca
             </div>
             <Delete store={store} category={category} />
         </Dialog>
+    );
+}
+
+function CategoryImage({ store, category }: { store: Store; category: Category }) {
+    const update = useUpdateCategory(store.uuid, category.uuid);
+    const { submit, error, blocked } = useSubmit();
+    const [url, setUrl] = useState(category.imageUrl);
+    const [uploading, setUploading] = useState(false);
+    return (
+        <div className="grid gap-3 border-t pt-4">
+            <FormError error={error} />
+            <ImageField storeUuid={store.uuid} kind="category" url={url} onChange={setUrl} onBusy={setUploading} />
+            {url !== category.imageUrl && <Button disabled={blocked || uploading} onClick={() => void submit(() => update.mutateAsync({ imageUrl: url }))}>Save the image</Button>}
+        </div>
     );
 }
 

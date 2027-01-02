@@ -1,8 +1,10 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { z } from "zod";
-import { approvals, auth, invitations, menu, plans, shifts, staff, stores, subscriptions, tenants, terminals } from "../endpoints/index.ts";
+import { approvals, auth, invitations, menu, plans, shifts, staff, stores, subscriptions, tenants, terminals, type Upload, uploadImage } from "../endpoints/index.ts";
 import { ApiError } from "../http/errors.ts";
+import { BULK_LIMIT } from "../schemas/menu.ts";
 import { myKeys, publicKeys } from "./keys.ts";
-import { useMyMutation, useMyQuery, useTenantMutation, useTenantQuery, useUncachedTenantAction } from "./provider.ts";
+import { useApi, useMyMutation, useMyQuery, useTenantMutation, useTenantQuery, useUncachedTenantAction } from "./provider.ts";
 
 type Body<D extends { body: z.ZodType }> = z.input<D["body"]>;
 
@@ -147,6 +149,37 @@ export const useReorderCategories = (storeUuid: string) =>
     useTenantMutation((api, categoryUuids: string[]) => api.request(menu.reorderCategories, { body: { storeUuid, categoryUuids } }), (keys) => keys.menu(storeUuid));
 export const useCreateProduct = (storeUuid: string) =>
     useTenantMutation((api, body: Omit<Body<typeof menu.createProduct>, "storeUuid">) => api.request(menu.createProduct, { body: { storeUuid, ...body } }), (keys) => keys.menu(storeUuid));
+const inParts = <T>(all: T[]) => Array.from({ length: Math.ceil(all.length / BULK_LIMIT) }, (_, i) => all.slice(i * BULK_LIMIT, (i + 1) * BULK_LIMIT));
+// Gives the products whose price wasn't changed
+export const useSetPrices = (storeUuid: string) =>
+    useTenantMutation(async (api, all: Array<{ productUuid: string; newPrice: number }>) => {
+        const failed: string[] = [];
+        for (const updates of inParts(all)) {
+            const results = await api.request(menu.bulkPrices, { body: { storeUuid, updates } });
+            failed.push(...results.filter(({ success }) => !success).map(({ productUuid }) => productUuid));
+        }
+        return failed;
+    }, (keys) => keys.menu(storeUuid));
+export const useSetAvailability = (storeUuid: string) =>
+    useTenantMutation(async (api, { productUuids, isAvailable }: { productUuids: string[]; isAvailable: boolean }) => {
+        for (const part of inParts(productUuids)) await api.request(menu.bulkAvailability, { body: { storeUuid, productUuids: part, isAvailable } });
+    }, (keys) => keys.menu(storeUuid));
+// `off` once the server has said that it has no image storage
+export function useUploadImage() {
+    const { client } = useApi();
+    const queries = useQueryClient();
+    const queryKey = ["uploads-off"];
+    const { data: off = false } = useQuery({ queryKey, queryFn: () => false, enabled: false });
+    const upload = async (input: Upload) => {
+        try {
+            return await uploadImage(client, input);
+        } catch (error) {
+            if (error instanceof ApiError && error.code === "UPLOADS_NOT_CONFIGURED") queries.setQueryData(queryKey, true);
+            throw error;
+        }
+    };
+    return { off, upload };
+}
 // For a category or a product
 export const useSetSchedule = (storeUuid: string, of: { categoryUuid: string } | { productUuid: string }) =>
     useTenantMutation((api, body: Body<typeof menu.setProductSchedule>) => "productUuid" in of

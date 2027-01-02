@@ -12,6 +12,7 @@ import { Select } from "@/components/select";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/lib/use-submit";
 import type { MenuProps } from "./menu-page";
+import { ImageField } from "./image-field";
 import { asInput } from "./status";
 
 type Props = MenuProps & { category: schemas.CategoryListItem; product?: schemas.ProductListItem };
@@ -53,6 +54,7 @@ const form = z.object({
     description: z.string().trim().max(1000),
     price: z.string().refine((text) => parseMoneyInput(text) !== null, "Enter a price, like 4.50"),
     categoryUuid: z.string(),
+    imageUrl: z.string().nullable(),
     sku: z.string().trim().max(50),
     tags: z.string(),
     preparationTime: wholeOrEmpty,
@@ -64,7 +66,7 @@ const form = z.object({
 type Form = z.output<typeof form>;
 
 const toForm = (product: schemas.ProductListItem | undefined, categoryUuid: string): Form => ({
-    name: product?.name ?? "", description: product?.description ?? "", price: product ? asInput(product.basePrice) : "", categoryUuid, sku: product?.sku ?? "",
+    name: product?.name ?? "", description: product?.description ?? "", price: product ? asInput(product.basePrice) : "", categoryUuid, imageUrl: product?.imageUrl ?? null, sku: product?.sku ?? "",
     tags: product?.tags.join(", ") ?? "", preparationTime: String(product?.preparationTime ?? ""), calories: String(product?.calories ?? ""),
     isActive: product?.isActive ?? true, isAvailable: product?.isAvailable ?? true, isFeatured: product?.isFeatured ?? false,
 });
@@ -82,10 +84,12 @@ function ProductForm({ store, details, categories, category, product, onDirty, o
     const { submit, error, secondsLeft, blocked } = useSubmit();
     // What the changes are measured against, also when newer data comes in
     const [base, setBase] = useState({ values: toForm(product, category.uuid), updatedAt: product?.updatedAt });
-    const { register, control, handleSubmit, reset, formState: { errors, isDirty } } = useForm({ resolver: zodResolver(form), defaultValues: base.values });
+    const { register, control, handleSubmit, reset, setValue, formState: { errors, isDirty } } = useForm({ resolver: zodResolver(form), defaultValues: base.values });
     useEffect(() => onDirty(isDirty), [isDirty, onDirty]);
 
-    const typed = parseMoneyInput(useWatch({ control, name: "price" }));
+    const [uploading, setUploading] = useState(false);
+    const [price, imageUrl] = useWatch({ control, name: ["price", "imageUrl"] });
+    const typed = parseMoneyInput(price);
     const withTax = typed !== null && details.taxRate > 0 && estimateOrder([{ basePrice: typed, quantity: 1 }], { taxRate: details.taxRate, serviceChargeRate: 0 }).totalAmount;
 
     const startAgain = () => {
@@ -119,6 +123,7 @@ function ProductForm({ store, details, categories, category, product, onDirty, o
             <Field label="Description" autoComplete="off" error={errors.description?.message} {...register("description")} />
             <Field label={`Price (${details.currency})`} inputMode="decimal" autoComplete="off" error={errors.price?.message} hint={withTax ? `About ${formatMoney(withTax, details.currency)} with ${details.taxRate}% tax` : "Before tax"} {...register("price")} />
             <Select label="Category" options={categories.map(({ uuid, name }) => [uuid, name] as const)} {...register("categoryUuid")} />
+            <ImageField storeUuid={store.uuid} kind="product" url={imageUrl} onBusy={setUploading} onChange={(url) => setValue("imageUrl", url, { shouldDirty: true })} />
             <Field label="SKU" autoComplete="off" hint="Your own code for it. Optional" error={errors.sku?.message} {...register("sku")} />
             <Field label="Tags" autoComplete="off" hint="Separated by commas, like vegan, iced" {...register("tags")} />
             <div className="grid grid-cols-2 gap-3">
@@ -129,7 +134,7 @@ function ProductForm({ store, details, categories, category, product, onDirty, o
                 <label key={field} className="flex items-center gap-2 text-sm"><input type="checkbox" {...register(field)} /> {SWITCHES[field]}</label>
             ))}
             {product && <p className="text-sm text-muted-foreground">To take it off the menu for good, hide it: past orders still need it.</p>}
-            <Button type="submit" disabled={blocked || (!!product && !isDirty)}>{product ? "Save" : "Add product"}</Button>
+            <Button type="submit" disabled={blocked || uploading || (!!product && !isDirty)}>{product ? "Save" : "Add product"}</Button>
         </form>
     );
 }
