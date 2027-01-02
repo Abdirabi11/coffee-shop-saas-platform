@@ -17,12 +17,14 @@ import { codeField } from "@/features/auth/identifier";
 
 // Works without a business too, so it isn't in the shell
 function AccountPage({ title, children }: { title: string; children: ReactNode }) {
+    const { globalRole, has2FA } = useAccount();
+    const held = globalRole === "SUPER_ADMIN" && !has2FA; // TwoFactorFirst leads every other page here
     return (
         <Page title={title} wide>
-            <nav aria-label="Your account" className="flex flex-wrap gap-4 text-sm">
+            {held ? <p role="status">You run the platform, so two-factor sign-in comes first. Everything else opens once it is on.</p> : <nav aria-label="Your account" className="flex flex-wrap gap-4 text-sm">
                 {ACCOUNT_PAGES.map(({ path, name }) => <NavLink key={path} to={path} className="underline aria-[current=page]:font-semibold aria-[current=page]:no-underline">{name}</NavLink>)}
                 <Link to="/" className="ml-auto underline">Back to work</Link>
-            </nav>
+            </nav>}
             {children}
             <SignedInFooter />
         </Page>

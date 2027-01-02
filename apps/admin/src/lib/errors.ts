@@ -1,4 +1,4 @@
-import { ApiError, NetworkError } from "@coffee-shop/api-client";
+import { ApiError, NetworkError, ReadOnlyError } from "@coffee-shop/api-client";
 
 // The one place where an error code becomes words
 const MESSAGES: Record<string, string> = {
@@ -80,14 +80,29 @@ const MESSAGES: Record<string, string> = {
     NO_OPEN_DRAWER: "That drawer was closed. Choose another.",
     INSUFFICIENT_DRAWER_CASH: "There isn't enough cash in that drawer. Choose another.",
     IDEMPOTENCY_IN_PROGRESS: "The first try is still being worked on. Try again in a moment.",
+    PLAN_NOT_READY: "To be offered, a plan needs a monthly price and a version.",
+    TENANT_NOT_FOUND: "This business isn't there.",
+    TENANT_ALREADY_SUSPENDED: "Someone else already suspended this business.",
+    TENANT_NOT_SUSPENDED: "Someone else already reactivated this business.",
+    USER_ALREADY_BANNED: "Someone else already banned this person.",
+    USER_NOT_BANNED: "Someone else already lifted this ban.",
+    CANNOT_BAN_SUPER_ADMIN: "This person runs the platform, so they can't be banned.",
+    CANNOT_BAN_SELF: "You can't ban yourself.",
     MAINTENANCE_MODE: "We're doing maintenance. Try again in a few minutes.",
 };
+
+// What a platform admin wrote for everyone to read, when they wrote anything:
+// the one message of the server's that is meant to be shown as it is
+const announcement = (message: string) => (["MAINTENANCE_MODE", "Service under maintenance"].includes(message) ? undefined : message);
 
 // `messages` is for a page where a code means something else.
 // requestId only with the fallback: a known message says all there is to say
 export function describeError(error: unknown, messages: Record<string, string> = {}): { message: string; requestId?: string } {
     if (error instanceof NetworkError) return { message: "Can't reach the server. Check your connection and try again." };
+    if (error instanceof ReadOnlyError) return { message: "You're only viewing this business, so nothing was changed." };
     if (error instanceof ApiError) {
+        const announced = error.code === "MAINTENANCE_MODE" && announcement(error.message);
+        if (announced) return { message: announced };
         const message = messages[error.code] ?? MESSAGES[error.code];
         return message ? { message } : { message: "Something went wrong. Try again.", requestId: error.requestId };
     }

@@ -5,6 +5,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { Link, useSearchParams } from "react-router";
 import { z } from "zod";
+import { useReadOnly } from "@/app/session";
 import { type Store, StoreContent } from "@/app/store-page";
 import { Field } from "@/components/field";
 import { FormError } from "@/components/form-error";
@@ -79,6 +80,7 @@ function Figures({ store, day, currency }: { store: Store; day: schemas.DayRepor
 }
 
 function Variance({ store, day, currency }: { store: Store; day: schemas.DayReport; currency: string }) {
+    const readOnly = useReadOnly();
     const { totalVariance, cashVariance, missingPayments, extraPayments } = day;
     return (
         <section aria-label="What doesn't add up" className="grid justify-items-start gap-3 border-t pt-4">
@@ -90,7 +92,7 @@ function Variance({ store, day, currency }: { store: Store; day: schemas.DayRepo
                 {extraPayments.length > 0 && <li>Payments still held for cancelled orders: {extraPayments.length}. <Link to="../refunds" className="underline">See the refunds</Link></li>}
             </ul>
             {day.resolutionNotes && <p>{statusOf(day)}{day.resolvedAt && `, ${formatInStoreTz(day.resolvedAt, store.timezone)}`}: {day.resolutionNotes}</p>}
-            {unresolved(day) && <Resolve store={store} uuid={day.uuid} />}
+            {unresolved(day) && !readOnly && <Resolve store={store} uuid={day.uuid} />}
         </section>
     );
 }

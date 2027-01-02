@@ -1,3 +1,4 @@
+import { TenantStatus } from "@prisma/client";
 import { z } from "zod";
 
 const reason = z.string().trim().min(3, "reason is required").max(500);
@@ -86,6 +87,21 @@ export const brandingSchema = z
         theme: z.string().trim().max(40).nullish(),
     })
     .refine((v) => Object.keys(v).length > 0, { message: "Nothing to update" });
+
+const page = {
+    search: z.string().trim().max(100).optional(),
+    limit: z.coerce.number().int().min(1).max(100).default(50),
+    offset: z.coerce.number().int().min(0).max(1_000_000).default(0),
+};
+export const tenantListSchema = z.object({ ...page, status: z.nativeEnum(TenantStatus).optional() });
+export const userListSchema = z.object({
+    ...page,
+    banned: z.enum(["true", "false"]).transform((value) => value === "true").optional(),
+});
+
+export const planVisibilitySchema = z.object({ isPublic: z.boolean() });
+// Up to what the column holds
+export const planQuotaLimitSchema = z.object({ limit: z.number().int().positive().max(2_147_483_647) });
 
 export const suspendTenantSchema = z.object({ reason });
 export const banUserSchema = z.object({ reason });

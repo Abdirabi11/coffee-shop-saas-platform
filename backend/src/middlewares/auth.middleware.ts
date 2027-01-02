@@ -256,6 +256,17 @@ export async function findStoreInTenant(req: Request, storeUuid: string) {
     });
 }
 
+// The store checkRole verified. It lets super admins past without looking one
+// up, so theirs is the store the request names, in the tenant they named.
+export async function requestStoreUuid(req: Request): Promise<string> {
+    if (req.store) return req.store.uuid;
+    if (!req.tenant) throw new AppError(400, "TENANT_CONTEXT_REQUIRED", "Send x-tenant-uuid to name the tenant");
+    const named = await storeFromRequest(req);
+    const store = named ? await findStoreInTenant(req, named) : null;
+    if (!store) throw new AppError(404, "STORE_NOT_FOUND", "Store not found");
+    return store.uuid;
+}
+
 // Run a middleware inline; resolves true if it called next(), false if it
 // answered the request itself
 function runMiddleware(

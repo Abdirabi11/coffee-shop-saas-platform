@@ -3,6 +3,7 @@ import { formatInStoreTz, type schemas } from "@coffee-shop/api-client";
 import { useInvitations, useMembers, useRevokeInvitation, useStaffAt } from "@coffee-shop/api-client/react";
 import { Link } from "react-router";
 import { isBusinessAdmin } from "@/app/access";
+import { useReadOnly } from "@/app/session";
 import { useMembership } from "@/app/shell";
 import { StoreContent } from "@/app/store-page";
 import { FormError } from "@/components/form-error";
@@ -17,11 +18,12 @@ type AtStores = NonNullable<ReturnType<typeof useStaffAt>["data"]>;
 
 export function StoreStaffPage() {
     const membership = useMembership();
+    const readOnly = useReadOnly();
     return (
         <StoreContent title="Staff">
             {(store) => (
                 <>
-                    {store.managed && <div><Button asChild><Link to="add">Add someone</Link></Button></div>}
+                    {store.managed && !readOnly && <div><Button asChild><Link to="add">Add someone</Link></Button></div>}
                     <StaffTable stores={[store]} />
                     {membership && isBusinessAdmin(membership) && <Invitations stores={membership.stores} at={store.uuid} />}
                 </>
@@ -32,13 +34,14 @@ export function StoreStaffPage() {
 
 export function AllStaffPage() {
     const membership = useMembership();
+    const readOnly = useReadOnly();
     if (!membership || !isBusinessAdmin(membership)) return <Content title="All staff"><NoAccess /></Content>;
     const { stores } = membership;
     return (
         <Content title="All staff">
             {stores.length === 0
                 ? <p>Add a store first, then the people who work there.</p>
-                : <><div><Button asChild><Link to="/staff/add">Add someone</Link></Button></div><StaffTable stores={stores} /></>}
+                : <>{!readOnly && <div><Button asChild><Link to="/staff/add">Add someone</Link></Button></div>}<StaffTable stores={stores} /></>}
             <BusinessWide />
             <Invitations stores={stores} />
         </Content>
@@ -125,6 +128,7 @@ function BusinessWide() {
 }
 
 function Invitations({ stores, at }: { stores: StoreRef[]; at?: string }) {
+    const readOnly = useReadOnly();
     const revoke = useRevokeInvitation();
     const { submit, error, blocked } = useSubmit();
     const [now] = useState(() => Date.now());
@@ -145,7 +149,7 @@ function Invitations({ stores, at }: { stores: StoreRef[]; at?: string }) {
                                         {storeUuids.length > 0 && ` at ${storeUuids.map((id) => stores.find((store) => store.uuid === id)?.name ?? "another store").join(", ")}`}
                                         {" · "}{Date.parse(expiresAt) < now ? "expired, invite them again" : `open until ${new Date(expiresAt).toLocaleDateString()}`}
                                     </span>
-                                    <Button variant="link" aria-label={`Withdraw the invitation to ${email}`} disabled={blocked} onClick={() => void submit(() => revoke.mutateAsync(uuid))}>Withdraw</Button>
+                                    {!readOnly && <Button variant="link" aria-label={`Withdraw the invitation to ${email}`} disabled={blocked} onClick={() => void submit(() => revoke.mutateAsync(uuid))}>Withdraw</Button>}
                                 </li>
                             ))}
                         </ul>

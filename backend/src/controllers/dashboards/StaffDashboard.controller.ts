@@ -1,15 +1,16 @@
 import { Request, Response } from "express";
 import { StaffDashboardService } from "../../services/Dashboards/CashierDashboard.service.ts";
+import { requestStoreUuid } from "../../middlewares/auth.middleware.ts";
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
 
 export class StaffDashboardController {
   static async getDashboard(req: Request, res: Response) {
+    const storeUuid = await requestStoreUuid(req);
     try {
       // Verified tenant and store (requireTenantContext, checkRole), and the
       // caller's own user: never a tenant or user taken from the URL
       const tenantUuid = req.tenant!.uuid;
       const userUuid = req.user!.userUuid;
-      const storeUuid = req.store!.uuid;
  
       const data = await StaffDashboardService.getDashboard(
         tenantUuid,

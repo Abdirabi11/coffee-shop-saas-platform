@@ -1,6 +1,7 @@
 import { type FormEvent, useLayoutEffect, useRef, useState } from "react";
 import type { schemas } from "@coffee-shop/api-client";
 import { useCreateCategory, useDeleteCategory, useReorderCategories, useUpdateCategory } from "@coffee-shop/api-client/react";
+import { useReadOnly } from "@/app/session";
 import type { Store } from "@/app/store-page";
 import { Dialog } from "@/components/dialog";
 import { Field } from "@/components/field";
@@ -15,6 +16,7 @@ type Category = schemas.CategoryListItem;
 
 // In menu order: dragged, or moved with the arrows
 export function Categories({ store, categories, chosen, onChoose, onStale }: { store: Store; categories: Category[]; chosen: string; onChoose: (uuid: string) => void; onStale: () => void }) {
+    const readOnly = useReadOnly();
     const reorder = useReorderCategories(store.uuid);
     const { submit, error, blocked } = useSubmit();
     // Shown before the server has answered, and dropped when it refuses
@@ -54,17 +56,17 @@ export function Categories({ store, categories, chosen, onChoose, onStale }: { s
                 {shown.map(({ uuid, name, isActive, isAvailable }, i) => (
                     <li
                         key={uuid}
-                        draggable
+                        draggable={!readOnly}
                         onDragStart={() => setDragged(uuid)}
                         onDragEnd={() => setDragged(undefined)}
                         onDragOver={(event) => { if (dragged) event.preventDefault(); }}
                         onDrop={(event) => { event.preventDefault(); if (dragged) move(dragged, i); }}
-                        className={cn("flex cursor-grab items-center gap-1 rounded-md border bg-card pr-1", dragged === uuid && "opacity-50")}
+                        className={cn("flex items-center gap-1 rounded-md border bg-card pr-1", !readOnly && "cursor-grab", dragged === uuid && "opacity-50")}
                     >
                         <button type="button" aria-current={uuid === chosen} onClick={() => onChoose(uuid)} className="flex-1 cursor-pointer rounded-md px-3 py-2 text-left text-sm aria-[current=true]:font-semibold aria-[current=true]:underline">
                             {name}{!isActive ? " (hidden)" : !isAvailable && " (sold out)"}
                         </button>
-                        {([["up", "↑", i - 1], ["down", "↓", i + 1]] as const).map(([way, arrow, to]) => (
+                        {(readOnly ? [] : [["up", "↑", i - 1], ["down", "↓", i + 1]] as const).map(([way, arrow, to]) => (
                             // Not `disabled`, which would drop the focus
                             <Button key={way} variant="outline" className="h-7 px-2 aria-disabled:opacity-40" aria-label={`Move ${name} ${way}`} aria-disabled={blocked || to < 0 || to >= shown.length} onClick={(event) => { pressed.current = event.currentTarget; move(uuid, to); }}>{arrow}</Button>
                         ))}

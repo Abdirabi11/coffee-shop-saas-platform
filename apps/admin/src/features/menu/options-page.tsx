@@ -2,6 +2,7 @@ import { type FormEvent, useState } from "react";
 import { formatMoney, parseMoneyInput, type schemas } from "@coffee-shop/api-client";
 import { useAddOption, useCategories, useCreateOptionGroup, useOptionGroups, useStore, useUpdateOption, useUpdateOptionGroup } from "@coffee-shop/api-client/react";
 import { Link } from "react-router";
+import { useReadOnly } from "@/app/session";
 import { type Store, StoreContent } from "@/app/store-page";
 import { Dialog } from "@/components/dialog";
 import { Field } from "@/components/field";
@@ -148,6 +149,7 @@ function GroupProducts({ store, group, products }: { store: Store; group: Group;
 }
 
 function OptionRow({ store, option, currency }: { store: Store; option: Option; currency: string }) {
+    const readOnly = useReadOnly();
     const update = useUpdateOption(store.uuid, option.uuid);
     const { submit, error, blocked } = useSubmit();
     const { name, isActive, isAvailable, extraCost } = option;
@@ -157,7 +159,7 @@ function OptionRow({ store, option, currency }: { store: Store; option: Option; 
         <li className="grid gap-2">
             <div className="flex flex-wrap items-center gap-3">
                 <span>{name}{extraCost > 0 && ` +${formatMoney(extraCost, currency)}`}{!isActive ? " (removed)" : !isAvailable && " (sold out)"}</span>
-                {isActive
+                {readOnly ? null : isActive
                     ? <><OptionDialog store={store} option={option} currency={currency} />{flip(isAvailable ? "Mark sold out" : "Put back on sale", { isAvailable: !isAvailable })}{flip("Remove", { isActive: false })}</>
                     : flip("Put back", { isActive: true })}
             </div>

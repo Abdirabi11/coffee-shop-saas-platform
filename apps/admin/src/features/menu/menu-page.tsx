@@ -2,6 +2,7 @@ import { useState } from "react";
 import { formatMoney, type schemas } from "@coffee-shop/api-client";
 import { useCategories, useOptionGroups, useStore, useUpdateProduct } from "@coffee-shop/api-client/react";
 import { Link, useSearchParams } from "react-router";
+import { useReadOnly } from "@/app/session";
 import { type Store, StoreContent } from "@/app/store-page";
 import { FormError } from "@/components/form-error";
 import { QueryView } from "@/components/query-view";
@@ -36,6 +37,7 @@ export type MenuProps = { store: Store; details: schemas.StoreDetail; categories
 function Editor({ now, onStale, ...menu }: MenuProps & { now: number; onStale: () => void }) {
     const { store, categories } = menu;
     const groups = useOptionGroups(store.uuid);
+    const readOnly = useReadOnly();
     const [params, setParams] = useSearchParams();
     const category = categories.find(({ uuid }) => uuid === params.get("category")) ?? categories[0];
     // Kept from one category to the next, so that a change can be for several
@@ -60,7 +62,7 @@ function Editor({ now, onStale, ...menu }: MenuProps & { now: number; onStale: (
                 {chosen.length > 0 && <BulkBar store={store} currency={menu.details.currency} products={chosen} onClear={() => setPicked(new Set())} />}
                 {category.products.length === 0 ? <p>No products in this category yet.</p> : (
                     <>
-                        <label className="flex items-center gap-2 px-3 text-sm"><input type="checkbox" checked={category.products.every(({ uuid }) => picked.has(uuid))} onChange={(event) => pick(category.products.map(({ uuid }) => uuid), event.target.checked)} /> Choose all in {category.name}</label>
+                        {!readOnly && <label className="flex items-center gap-2 px-3 text-sm"><input type="checkbox" checked={category.products.every(({ uuid }) => picked.has(uuid))} onChange={(event) => pick(category.products.map(({ uuid }) => uuid), event.target.checked)} /> Choose all in {category.name}</label>}
                         <ul className="grid gap-2">{inOrder(category.products).map((product) => <Row key={product.uuid} {...menu} category={category} product={product} groups={groups} status={statusOf(product, category, now, store.timezone)} picked={picked.has(product.uuid)} onPick={(on) => pick([product.uuid], on)} />)}</ul>
                     </>
                 )}
@@ -70,12 +72,13 @@ function Editor({ now, onStale, ...menu }: MenuProps & { now: number; onStale: (
 }
 
 function Row({ category, product, groups, status, picked, onPick, ...menu }: MenuProps & { picked: boolean; onPick: (on: boolean) => void; groups: ReturnType<typeof useOptionGroups>; category: schemas.CategoryListItem; product: schemas.ProductListItem; status: string | null }) {
+    const readOnly = useReadOnly();
     const update = useUpdateProduct(menu.store.uuid);
     const { submit, error, blocked } = useSubmit();
     return (
         <li className="grid gap-2 rounded-lg border bg-card p-3">
             <div className="flex flex-wrap items-center gap-3">
-                <input type="checkbox" aria-label={`Choose ${product.name}`} checked={picked} onChange={(event) => onPick(event.target.checked)} />
+                {!readOnly && <input type="checkbox" aria-label={`Choose ${product.name}`} checked={picked} onChange={(event) => onPick(event.target.checked)} />}
                 {product.imageUrl && <img src={product.imageUrl} alt="" loading="lazy" className="size-12 rounded-md object-cover" />}
                 <div className="grid justify-items-start gap-1">
                     <ProductDialog {...menu} categories={menu.categories} category={category} product={product} />
@@ -87,9 +90,9 @@ function Row({ category, product, groups, status, picked, onPick, ...menu }: Men
                     <strong>{status ?? "On sale"}</strong>
                     <ProductOptions store={menu.store} product={product} groups={groups} />
                     <ScheduleDialog store={menu.store} of={{ productUuid: product.uuid }} item={product} />
-                    <Button variant="outline" aria-label={`${product.name}: ${product.isAvailable ? "mark sold out" : "put back on sale"}`} disabled={blocked} onClick={() => void submit(() => update.mutateAsync({ productUuid: product.uuid, isAvailable: !product.isAvailable }))}>
+                    {!readOnly && <Button variant="outline" aria-label={`${product.name}: ${product.isAvailable ? "mark sold out" : "put back on sale"}`} disabled={blocked} onClick={() => void submit(() => update.mutateAsync({ productUuid: product.uuid, isAvailable: !product.isAvailable }))}>
                         {product.isAvailable ? "Mark sold out" : "Put back on sale"}
-                    </Button>
+                    </Button>}
                 </div>
             </div>
             <FormError error={error} />

@@ -3,7 +3,7 @@ import { useAnswerRequest, useSignOffDrawer } from "@coffee-shop/api-client/reac
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
-import { useAccount } from "@/app/session";
+import { useAccount, useReadOnly } from "@/app/session";
 import type { Store } from "@/app/store-page";
 import { Field } from "@/components/field";
 import { FormError } from "@/components/form-error";
@@ -48,6 +48,7 @@ const WORKS = ["LATE_CLOCK_IN", "MISSED_CLOCK_OUT", "TEMP_PERMISSION"];
 
 function Answer({ request: { uuid, approvalType, requestedBy, requestData }, store }: CardProps) {
     const { uuid: me } = useAccount();
+    const readOnly = useReadOnly();
     const answer = useAnswerRequest(store.uuid);
     const { submit, error, secondsLeft, blocked } = useSubmit();
     const aboutHours = approvalType !== "TEMP_PERMISSION";
@@ -60,7 +61,8 @@ function Answer({ request: { uuid, approvalType, requestedBy, requestData }, sto
             {requestData.reason && <p>{requestData.reason}</p>}
             {noHours && <p>The till recorded a clock-out{requestData.offlineTimestamp && ` at ${formatInStoreTz(requestData.offlineTimestamp, store.timezone)}`} while it was offline, but they weren't clocked in. No hours were added.</p>}
             <FormError error={error} secondsLeft={secondsLeft} />
-            {requestedBy === me ? <p>This is yours, so someone else has to decide.</p>
+            {readOnly ? null
+                : requestedBy === me ? <p>This is yours, so someone else has to decide.</p>
                 : !aboutHours && !store.managed ? ONLY_A_MANAGER
                 : noHours ? <Button disabled={blocked} onClick={() => give(true)}>Seen it</Button>
                 : (
@@ -77,6 +79,7 @@ function Answer({ request: { uuid, approvalType, requestedBy, requestData }, sto
 // drawer still waiting
 export function DrawerSignOff({ drawer: { drawerUuid, expectedCash, actualCash, variance }, store }: { drawer: Pick<Request["requestData"], "drawerUuid" | "expectedCash" | "actualCash" | "variance">; store: Store }) {
     const uncounted = actualCash == null;
+    const readOnly = useReadOnly();
     const signOff = useSignOffDrawer(store.uuid);
     const { submit, error, secondsLeft, blocked } = useSubmit();
     const { register, handleSubmit, formState: { errors } } = useForm({
@@ -90,7 +93,7 @@ export function DrawerSignOff({ drawer: { drawerUuid, expectedCash, actualCash, 
                 {actualCash != null && ` ${usd(actualCash)} was counted`}{variance != null && variance !== 0 && `, ${usd(Math.abs(variance))} too ${variance < 0 ? "little" : "much"}`}{actualCash != null && "."}
             </p>
             <FormError error={error} secondsLeft={secondsLeft} />
-            {!store.managed || !drawerUuid ? ONLY_A_MANAGER : (
+            {readOnly ? null : !store.managed || !drawerUuid ? ONLY_A_MANAGER : (
                 <form noValidate className="grid justify-items-start gap-3" onSubmit={handleSubmit(({ cash }) => submit(() => signOff.mutateAsync({ drawerUuid, actualCash: uncounted ? parseMoneyInput(cash) ?? undefined : undefined })))}>
                     {uncounted && <Field label="Cash in the drawer (USD)" inputMode="decimal" autoComplete="off" hint="Count all of it, the starting cash included" error={errors.cash?.message} {...register("cash")} />}
                     <p>This closes the drawer with the difference on record. It can't be changed afterwards.</p>

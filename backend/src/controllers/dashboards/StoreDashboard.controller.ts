@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import dayjs from "dayjs";
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
+import { requestStoreUuid } from "../../middlewares/auth.middleware.ts";
 import { StoreDashboardService } from "../../services/Dashboards/StoreDashboard.service.ts";
 
 
@@ -20,9 +21,8 @@ export class StoreDashboardController {
     static async getOverview(req: Request, res: Response) {
         const traceId = req.headers["x-trace-id"] as string || `dash_${Date.now()}`;
 
+        const storeUuid = await requestStoreUuid(req);
         try {
-            const storeUuid = req.store!.uuid;
-
             const overview = await StoreDashboardService.getOverview(storeUuid);
 
             return res.status(200).json({
@@ -44,8 +44,8 @@ export class StoreDashboardController {
 
     //GET /api/store/dashboard/active-orders
     static async getActiveOrders(req: Request, res: Response) {
+        const storeUuid = await requestStoreUuid(req);
         try {
-            const storeUuid = req.store!.uuid;
             const { page, limit } = req.query;
 
             const orders = await StoreDashboardService.getActiveOrders(storeUuid, {
@@ -73,8 +73,8 @@ export class StoreDashboardController {
 
     //GET /api/store/dashboard/peak-hours
     static async getPeakHours(req: Request, res: Response) {
+        const storeUuid = await requestStoreUuid(req);
         try {
-            const storeUuid = req.store!.uuid;
             const { dateFrom, dateTo } = req.query;
 
             const peakHours = await StoreDashboardService.getPeakHours(storeUuid, {
@@ -101,8 +101,8 @@ export class StoreDashboardController {
 
     //GET /api/store/dashboard/staff
     static async getStaff(req: Request, res: Response) {
+        const storeUuid = await requestStoreUuid(req);
         try {
-            const storeUuid = req.store!.uuid;
             const { dateFrom, dateTo } = req.query;
 
             const from = dateFrom
@@ -134,8 +134,8 @@ export class StoreDashboardController {
 
     //GET /api/store/dashboard/products
     static async getProducts(req: Request, res: Response) {
+        const storeUuid = await requestStoreUuid(req);
         try {
-            const storeUuid = req.store!.uuid;
             const { dateFrom, dateTo, limit } = req.query;
 
             const from = dateFrom

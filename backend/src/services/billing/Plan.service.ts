@@ -2,6 +2,7 @@ import { slugify } from "../../utils/slugify.ts";
 import prisma from "../../config/prisma.ts"
 import { logWithContext } from "../../infrastructure/observability/Logger.ts";
 import { MetricsService } from "../../infrastructure/observability/MetricsService.ts";
+import { AppError } from "../../utils/AppError.ts";
 
 export class PlanService{
     static async listActivePlans(filters?: {
@@ -203,6 +204,60 @@ export class PlanService{
             isActive: input.isActive,
             updatedBy: input.updatedBy,
         });
+    }
+
+    // Every plan, disabled and private ones too, for the platform console
+    static async listAllPlans() {
+        const plans = await prisma.plan.findMany({
+            include: {
+                prices: { orderBy: [{ isActive: "desc" }, { amount: "asc" }] },
+                features: { orderBy: { displayOrder: "asc" } },
+                quotas: { orderBy: { quotaKey: "asc" } },
+                versions: { orderBy: { version: "desc" } },
+                _count: { select: { subscriptions: { where: { status: { in: ["ACTIVE", "TRIALING", "PAST_DUE"] } } } } },
+            },
+            orderBy: [{ displayOrder: "asc" }, { createdAt: "asc" }],
+        });
+        return plans.map(({ _count, ...plan }) => ({ ...plan, subscribers: _count.subscriptions }));
+    }
+
+    // Public plans are offered at sign-up, which subscribes by the month: one
+    // without a monthly price or a version could be chosen but not taken
+    static async setPlanVisibility(input: { planUuid: string; isPublic: boolean; updatedBy: string }) {
+        const plan = await prisma.plan.findUnique({
+            where: { uuid: input.planUuid },
+            select: {
+                prices: { where: { isActive: true, interval: "MONTHLY" }, select: { uuid: true }, take: 1 },
+                versions: { where: { isActive: true }, select: { uuid: true }, take: 1 },
+            },
+        });
+        if (!plan) throw new AppError(404, "PLAN_NOT_FOUND", "Plan not found");
+
+        const missing = [...(plan.prices.length ? [] : ["price"]), ...(plan.versions.length ? [] : ["version"])];
+        if (input.isPublic && missing.length > 0) {
+            throw new AppError(409, "PLAN_NOT_READY", "A public plan needs a monthly price and a version", { missing });
+        }
+
+        const updated = await prisma.plan.update({
+            where: { uuid: input.planUuid },
+            data: { isPublic: input.isPublic },
+            select: { uuid: true, isPublic: true, isActive: true },
+        });
+        logWithContext("info", "[Plan] Plan visibility changed", input);
+        return updated;
+    }
+
+    // Applies to everyone on the plan at once, whatever version they are on:
+    // PlanLimitService reads the plan's quotas first
+    static async setPlanQuotaLimit(input: { planUuid: string; quotaKey: string; limit: number; updatedBy: string }) {
+        const { count } = await prisma.planQuota.updateMany({
+            where: { planUuid: input.planUuid, quotaKey: input.quotaKey },
+            data: { limit: input.limit },
+        });
+        if (count === 0) throw new AppError(404, "PLAN_QUOTA_NOT_FOUND", "This plan has no such quota");
+
+        logWithContext("info", "[Plan] Quota limit changed", input);
+        return { planUuid: input.planUuid, quotaKey: input.quotaKey, limit: input.limit };
     }
 
     //Add plan price

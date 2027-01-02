@@ -6,7 +6,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { Link, useParams } from "react-router";
 import { z } from "zod";
-import { useAccount } from "@/app/session";
+import { useAccount, useReadOnly } from "@/app/session";
 import { useMembership } from "@/app/shell";
 import { type Store, StoreContent } from "@/app/store-page";
 import { Dialog } from "@/components/dialog";
@@ -50,10 +50,11 @@ function StaffProfile({ userUuid, store, onEnded }: { userUuid: string; store: S
 function Details({ person, store, onEnded }: { person: Profile; store: Store; onEnded: (ended: Ended) => void }) {
     const { uuid: me } = useAccount();
     const membership = useMembership();
+    const readOnly = useReadOnly();
     if (!membership) return null;
     const here = person.stores.find(({ store: { uuid } }) => uuid === store.uuid);
-    const everywhere = canChangeEverywhere(membership, me, person);
-    const editable = store.managed && canChangeAt(membership, me, person, store.uuid);
+    const everywhere = !readOnly && canChangeEverywhere(membership, me, person);
+    const editable = !readOnly && store.managed && canChangeAt(membership, me, person, store.uuid);
     const pay = person.member?.payRate;
     return (
         <div className="grid max-w-xl gap-6">

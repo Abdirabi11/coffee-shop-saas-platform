@@ -5,6 +5,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm, useWatch } from "react-hook-form";
 import { useBlocker } from "react-router";
 import { z } from "zod";
+import { useReadOnly } from "@/app/session";
 import { Dialog } from "@/components/dialog";
 import { Field } from "@/components/field";
 import { FormError } from "@/components/form-error";
@@ -19,6 +20,7 @@ type Props = MenuProps & { category: schemas.CategoryListItem; product?: schemas
 
 // Edits a product, or adds one without `product`
 export function ProductDialog(props: Props) {
+    const readOnly = useReadOnly();
     const [open, setOpen] = useState(false);
     const [dirty, setDirty] = useState(false);
     const [asking, setAsking] = useState(false);
@@ -34,6 +36,7 @@ export function ProductDialog(props: Props) {
     const close = () => { setDirty(false); setAsking(false); setOpen(false); };
     const change = (next: boolean) => { if (next || !dirty) setOpen(next); else setAsking(true); };
     const { product } = props;
+    if (readOnly && product) return <span>{product.name}</span>;
     return (
         <Dialog drawer trigger={product?.name ?? "Add a product…"} triggerClass={product && "h-auto px-2 py-1"} title={product?.name ?? "Add a product"} open={open} locked={dirty} onOpenChange={change}>
             {(asking || blocker.state === "blocked") && (

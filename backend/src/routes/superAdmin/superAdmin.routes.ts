@@ -3,6 +3,7 @@ import { authenticate, authorize } from "../../middlewares/auth.middleware.ts";
 import { rateLimitByIP } from "../../middlewares/menu/Ratelimitbyip.middleware.ts";
 import { validateZod } from "../../middlewares/validateZod.ts";
 import { PlatformSettingsController } from "../../controllers/superAdmin/platformSettings.controller.ts";
+import { PlatformDirectoryController } from "../../controllers/superAdmin/platformDirectory.controller.ts";
 import {
     banUserSchema,
     brandingSchema,
@@ -11,7 +12,11 @@ import {
     featureFlagSchema,
     financeSchema,
     maintenanceSchema,
+    planQuotaLimitSchema,
+    planVisibilitySchema,
     suspendTenantSchema,
+    tenantListSchema,
+    userListSchema,
 } from "../../validators/platformAdmin.validator.ts";
 
 // Mounted at /api/admin/platform. Super admins only: authorize lets
@@ -39,6 +44,16 @@ router.get("/email-templates", PlatformSettingsController.listEmailTemplates);
 router.patch("/email-templates/:key", validateZod(emailTemplateSchema), PlatformSettingsController.updateEmailTemplate);
 router.get("/branding", PlatformSettingsController.getBranding);
 router.patch("/branding", validateZod(brandingSchema), PlatformSettingsController.updateBranding);
+
+// ─── Finding tenants and users ───
+router.get("/tenants", validateZod(tenantListSchema, "query"), PlatformDirectoryController.listTenants);
+router.get("/tenants/:tenantUuid", PlatformDirectoryController.getTenant);
+router.get("/users", validateZod(userListSchema, "query"), PlatformDirectoryController.listUsers);
+
+// ─── Plans: what /api/plans has no route for ───
+router.get("/plans", PlatformDirectoryController.listPlans);
+router.put("/plans/:planUuid/visibility", validateZod(planVisibilitySchema), PlatformDirectoryController.setPlanVisibility);
+router.put("/plans/:planUuid/quotas/:quotaKey", validateZod(planQuotaLimitSchema), PlatformDirectoryController.setPlanQuotaLimit);
 
 // ─── Tenant & user moderation ───
 router.post("/tenants/:tenantUuid/suspend", validateZod(suspendTenantSchema), PlatformSettingsController.suspendTenant);

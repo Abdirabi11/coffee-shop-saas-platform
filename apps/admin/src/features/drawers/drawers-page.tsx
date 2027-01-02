@@ -100,7 +100,7 @@ function Table({ store, currency, sessions }: { store: Store; currency: string; 
 function Report({ store, session }: { store: Store; session: Session }) {
     const [open, setOpen] = useState(false);
     return (
-        <Dialog drawer trigger="Report…" label={`Report of ${nameOf(session)}, ${drawerOf(session)}`} title={`${nameOf(session)}, drawer ${drawerOf(session)}`} open={open} onOpenChange={setOpen}>
+        <Dialog drawer reads trigger="Report…" label={`Report of ${nameOf(session)}, ${drawerOf(session)}`} title={`${nameOf(session)}, drawer ${drawerOf(session)}`} open={open} onOpenChange={setOpen}>
             <Shift store={store} session={session} />
         </Dialog>
     );

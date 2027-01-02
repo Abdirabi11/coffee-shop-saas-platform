@@ -162,7 +162,7 @@ export class SuperAdminDashboardService {
                 activeTenants,
                 suspendedTenants,
         
-                // Performance — avg order completion time
+                // Performance — from order to ready: orders keep no time of completion
                 avgOrderCompletionTime,
             ] = await Promise.all([
                 prisma.order.count({
@@ -195,7 +195,7 @@ export class SuperAdminDashboardService {
         
                 // Performance
                 prisma.$queryRaw<{ avg_minutes: number }[]>`
-                    SELECT AVG(EXTRACT(EPOCH FROM ("completedAt" - "createdAt")) / 60) as avg_minutes
+                    SELECT AVG(EXTRACT(EPOCH FROM ("actualReadyAt" - "createdAt")) / 60) as avg_minutes
                     FROM "Order"
                     WHERE status = 'COMPLETED'
                     AND "actualReadyAt" IS NOT NULL

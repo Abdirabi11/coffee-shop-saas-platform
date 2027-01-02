@@ -30,9 +30,9 @@ export function useTenantUuid(): string | null {
 export type Fetcher<T> = (client: ApiClient, signal: AbortSignal) => Promise<T>;
 
 // Something of the signed-in person's. The client already retries reads.
-export function useMyQuery<T>(queryKey: QueryKey, read: Fetcher<T>) {
+export function useMyQuery<T>(queryKey: QueryKey, read: Fetcher<T>, { refetchInterval }: { refetchInterval?: number } = {}) {
     const { client } = useApi();
-    return useQuery({ queryKey, queryFn: ({ signal }) => read(client, signal), retry: false });
+    return useQuery({ queryKey, queryFn: ({ signal }) => read(client, signal), retry: false, refetchInterval });
 }
 
 // Something of the selected business's; waits while there is none
