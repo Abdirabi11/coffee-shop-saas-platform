@@ -1,6 +1,7 @@
 export * from "./approvals.ts";
 export * from "./auth.ts";
 export * from "./billing.ts";
+export * from "./closing.ts";
 export * from "./dashboards.ts";
 export * from "./menu.ts";
 export * from "./orders.ts";

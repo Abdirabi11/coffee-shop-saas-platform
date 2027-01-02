@@ -131,7 +131,7 @@ export const useAnswerRequest = (storeUuid: string) =>
         api.request(approve ? approvals.approve : approvals.reject, { params: { requestUuid } }), (keys) => keys.approvals(storeUuid));
 export const useSignOffDrawer = (storeUuid: string) =>
     useTenantMutation((api, { drawerUuid, actualCash }: { drawerUuid: string; actualCash?: number }) =>
-        api.request(approvals.signOffDrawer, { params: { drawerUuid }, body: { actualCash } }), (keys) => keys.approvals(storeUuid));
+        api.request(approvals.signOffDrawer, { params: { drawerUuid }, body: { actualCash } }), (keys) => keys.store(storeUuid)); // its request and its reports
 
 // ── Menu ──
 

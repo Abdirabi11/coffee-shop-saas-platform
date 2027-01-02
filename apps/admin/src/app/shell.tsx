@@ -132,7 +132,7 @@ export function Shell() {
             </header>
             <div className="md:flex">
                 {/* Later prompts add their pages here, under the same two conditions */}
-                <nav aria-label="Main" className="flex gap-1 p-3 md:w-52 md:flex-col">
+                <nav aria-label="Main" className="flex flex-wrap gap-1 p-3 md:w-52 md:shrink-0 md:flex-col md:flex-nowrap">
                     {tenantWide && <NavLink to="/overview" className={navLink}>Overview</NavLink>}
                     {isBusinessAdmin(membership) && <NavLink to="/staff" className={navLink}>All staff</NavLink>}
                     {store && <NavLink to={`/s/${store.uuid}`} end className={navLink}>{store.name}</NavLink>}
@@ -141,6 +141,8 @@ export function Shell() {
                         <>
                             <NavLink to={`/s/${store.uuid}/all-orders`} className={navLink}>All orders</NavLink>
                             <NavLink to={`/s/${store.uuid}/refunds`} className={navLink}>Refunds</NavLink>
+                            <NavLink to={`/s/${store.uuid}/drawers`} className={navLink}>Drawers</NavLink>
+                            <NavLink to={`/s/${store.uuid}/daily-close`} className={navLink}>Daily close</NavLink>
                             <NavLink to={`/s/${store.uuid}/menu`} className={navLink}>Menu</NavLink>
                         </>
                     )}
@@ -149,7 +151,7 @@ export function Shell() {
                     {store && <NavLink to={`/s/${store.uuid}/approvals`} className={navLink}>Approvals</NavLink>}
                     {store && canManageStore(membership, store.uuid) && <NavLink to={`/s/${store.uuid}/tills`} className={navLink}>Tills</NavLink>}
                 </nav>
-                <main id="content" tabIndex={-1} className="flex-1 p-6 outline-none"><Outlet /></main>
+                <main id="content" tabIndex={-1} className="min-w-0 flex-1 p-6 outline-none"><Outlet /></main>
             </div>
         </div>
     );

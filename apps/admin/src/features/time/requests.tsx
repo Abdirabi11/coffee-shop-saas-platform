@@ -36,7 +36,7 @@ function Card({ request, store }: CardProps) {
         <li className="grid justify-items-start gap-3 rounded-lg border bg-card p-4 text-sm">
             <p><strong>{uncounted ? "Cash drawer closed without a count" : TYPES[approvalType] ?? approvalType}</strong></p>
             <p className="text-muted-foreground">{requester.firstName} {requester.lastName}, {formatInStoreTz(createdAt, store.timezone)}</p>
-            {approvalType === "CASH_VARIANCE" ? <Drawer request={request} store={store} uncounted={uncounted} /> : <Answer request={request} store={store} />}
+            {approvalType === "CASH_VARIANCE" ? <DrawerSignOff drawer={requestData} store={store} /> : <Answer request={request} store={store} />}
         </li>
     );
 }
@@ -75,7 +75,8 @@ function Answer({ request: { uuid, approvalType, requestedBy, requestData }, sto
 
 // There is no rejecting a count: that would take it off this list with the
 // drawer still waiting
-function Drawer({ request: { requestData: { drawerUuid, expectedCash, actualCash, variance } }, store, uncounted }: CardProps & { uncounted: boolean }) {
+export function DrawerSignOff({ drawer: { drawerUuid, expectedCash, actualCash, variance }, store }: { drawer: Pick<Request["requestData"], "drawerUuid" | "expectedCash" | "actualCash" | "variance">; store: Store }) {
+    const uncounted = actualCash == null;
     const signOff = useSignOffDrawer(store.uuid);
     const { submit, error, secondsLeft, blocked } = useSubmit();
     const { register, handleSubmit, formState: { errors } } = useForm({

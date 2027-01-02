@@ -58,6 +58,8 @@ const MESSAGES: Record<string, string> = {
     VARIANCE_SELF_APPROVE: "This was your own drawer, so someone else has to sign it off.",
     DRAWER_NOT_RECONCILING: "Someone else already signed off this drawer.",
     DRAWER_ALREADY_COUNTED: "Someone else already counted this drawer.",
+    DRAWER_NOT_FOUND: "This drawer isn't there any more.",
+    RECONCILIATION_NOT_FOUND: "This day's closing isn't there any more.",
     SHIFT_CONFLICT: "They already have a shift at that time, here or at another store.",
     SHIFT_NOT_FOUND: "This shift isn't there any more.",
     STAFF_NO_STORE_ACCESS: "They don't work at this store any more.",
